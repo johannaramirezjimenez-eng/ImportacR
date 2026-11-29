@@ -10,6 +10,7 @@ import streamlit as st
 
 import arancel
 import bccr
+import intercambio
 from casos import demostraciones, documentos_de, nuevo
 from catalogo import (APERTURAS, ESPECIFICO_ALCOHOL, tarifa_alcohol_desactualizada, tipo_sugerido, tramo_alcohol, ETAPAS, FUENTES, NORMATIVA, PAISES, PUERTOS, RIESGOS,
                       TICA_URL, TIPOS)
@@ -302,6 +303,20 @@ with st.sidebar:
         format_func=lambda i: next(e["nombre"] for e in exps if e["id"] == i))
     if st.button("Nuevo expediente", type="primary", use_container_width=True):
         dialogo_nuevo()
+    with st.expander("Abrir expediente recibido"):
+        archivo = st.file_uploader("Expediente de ImportaCR (.json)", type=["json"], key="archivo_exp",
+                                   label_visibility="collapsed")
+        if archivo is not None and st.session_state.get("archivo_leido") != archivo.file_id:
+            st.session_state.archivo_leido = archivo.file_id
+            try:
+                recibido = intercambio.importar(archivo.getvalue())
+            except ValueError as e:
+                st.error(str(e))
+            else:
+                exps.append(recibido)
+                st.session_state.activo = st.session_state.activo_forzado = recibido["id"]
+                st.rerun()
+        st.caption("Abre un expediente que otra parte descargó desde la pestaña Intercambio.")
     exp = activo()
     st.divider()
     st.markdown("**Verificación de tarifas**")
@@ -347,7 +362,7 @@ st.markdown(f'<div class="cab"><h1>{exp["nombre"]}</h1><p>{exp["descripcion"]}</
 
 (t_buscar, t_clasif, t_liq, t_log, t_perm, t_riesgos, t_costos, t_colab, t_fuentes) = st.tabs(
     ["Buscador arancelario", "Clasificación", "Liquidación", "Logística", "Permisos", "Riesgos", "Costos",
-     "Colaboración", "Fuentes"])
+     "Intercambio", "Fuentes"])
 
 # ================================================================== 2. Liquidación
 with t_liq:
@@ -731,26 +746,36 @@ with t_log:
 
 # ================================================================== 4. Permisos
 with t_perm:
-    items = documentos_de(exp)
-    # Las casillas guardan su estado en la sesión; se lee antes de contar para que el avance esté al día.
-    for k, *_ in items:
-        clave = f"{exp['id']}.{k}"
-        if clave in st.session_state:
-            exp["checks"][k] = st.session_state[clave]
-    listos = sum(1 for k, *_ in items if exp["checks"].get(k))
-    st.subheader(f"Permisos y documentos · {listos} de {len(items)} completos")
-    st.progress(listos / len(items))
-    c1, c2 = st.columns(2, gap="large")
-    for col, prefijo, titulo in ((c1, "p", "Requisitos no arancelarios"), (c2, "d", "Documentos del despacho")):
-        with col:
-            st.markdown(f"**{titulo}**")
-            for k, nombre, detalle in items:
-                if k.startswith(prefijo):
-                    clave = f"{exp['id']}.{k}"
-                    if clave not in st.session_state:
-                        st.session_state[clave] = exp["checks"].get(k, False)
-                    exp["checks"][k] = st.checkbox(f"{nombre}", key=clave, help=detalle)
-                    st.caption(detalle)
+    items = intercambio.documentos(exp)
+    docs = intercambio.estado_docs(exp)
+    encabezado = st.container()
+    st.caption("Cada documento tiene una parte responsable y un estado. Se cuenta como completo cuando está "
+               "validado. Los contactos de cada parte se registran en la pestaña Intercambio.")
+    secciones = (("p", "Requisitos no arancelarios"), ("d", "Documentos del despacho"), ("x", "Documentos recomendados"))
+    for prefijo, titulo in secciones:
+        filas = [(k, n, d) for k, n, d in items if k.startswith(prefijo)]
+        if not filas:
+            continue
+        st.markdown(f"**{titulo}**")
+        df = pd.DataFrame([{"Documento": n, "Quién lo emite o tramita": d, "Responsable": docs[k]["resp"],
+                            "Estado": docs[k]["estado"]} for k, n, d in filas])
+        editado = st.data_editor(
+            df, hide_index=True, use_container_width=True, key=f"{exp['id']}.docs.{prefijo}",
+            disabled=["Documento", "Quién lo emite o tramita"],
+            column_config={"Responsable": st.column_config.SelectboxColumn(options=intercambio.roles(exp), required=True),
+                           "Estado": st.column_config.SelectboxColumn(options=intercambio.ESTADOS, required=True),
+                           "Quién lo emite o tramita": st.column_config.TextColumn(width="large")})
+        for (k, _, _), (_, fila) in zip(filas, editado.iterrows()):
+            docs[k] = {"resp": fila["Responsable"], "estado": fila["Estado"]}
+    obligatorios = [k for k, *_ in items if not k.startswith("x")]
+    listos = sum(1 for k in obligatorios if docs[k]["estado"] == "Validado")
+    with encabezado:
+        st.subheader(f"Permisos y documentos · {listos} de {len(obligatorios)} validados")
+        st.progress(listos / len(obligatorios))
+        pend = intercambio.pendientes_por_parte(exp)
+        if pend:
+            st.markdown("**Pendientes por parte:** " + " · ".join(
+                f"{rol}: {len(v)}" for rol, v in sorted(pend.items())))
     st.caption("Las notas técnicas asociadas a cada inciso se consultan en el arancel integrado del TICA y se tramitan "
                "ante la institución rectora, en la mayoría de los casos por medio de la VUCE.")
 
@@ -820,24 +845,77 @@ with t_costos:
 
 # ================================================================== 7. Expediente compartido
 with t_colab:
-    st.subheader("Un expediente, todos los actores")
-    st.caption("Propuesta de operación: importador, proveedor, transportista y agente aduanero trabajan sobre el mismo "
-               "expediente, con los datos ingresados una sola vez.")
-    roles = [("Importador", "Registra producto, valor e Incoterm; aprueba la liquidación y el costo final."),
-             ("Proveedor", "Carga factura comercial, lista de empaque y prueba de origen."),
-             ("Transportista", "Registra el embarque, el documento de transporte y la fecha de arribo."),
-             ("Agente aduanero", "Valida inciso y valor; usa la liquidación como verificación previa del DUA; registra canal de aforo y levante.")]
-    cols = st.columns(4)
-    for col, (rol, tarea) in zip(cols, roles):
+    st.subheader("Intercambio de información entre las partes")
+    st.caption("Importador, proveedor, transportista y agente aduanero trabajan sobre los mismos datos: el expediente "
+               "se registra una vez y cada parte recibe lo que le corresponde.")
+
+    st.markdown("##### 1. Partes del expediente")
+    # Datos de partida fijos por expediente: el editor aplica encima las filas agregadas o cambiadas.
+    base_partes = f"{exp['id']}.partes_base"
+    if base_partes not in st.session_state:
+        st.session_state[base_partes] = pd.DataFrame(intercambio.partes(exp))
+    ed = st.data_editor(st.session_state[base_partes], hide_index=True, use_container_width=True, num_rows="dynamic",
+                        key=f"{exp['id']}.partes",
+                        column_config={"Correo": st.column_config.TextColumn(help="Se usa para los correos ya redactados.")})
+    exp["partes"] = [{k: ("" if pd.isna(v) else str(v)) for k, v in fila.items()}
+                     for fila in ed.to_dict("records") if str(fila.get("Rol") or "").strip()]
+
+    st.markdown("##### 2. Qué le toca a cada parte")
+    pend = intercambio.pendientes_por_parte(exp)
+    cols = st.columns(max(1, len(intercambio.roles(exp))))
+    for col, rol in zip(cols, intercambio.roles(exp)):
         with col:
             st.markdown(f"**{rol}**")
-            st.write(tarea)
+            items_rol = pend.get(rol, [])
+            st.markdown("\n".join(f"- {n} · {e.lower()}" for n, e in items_rol) if items_rol else "Sin pendientes.")
+            correo = intercambio.mailto(exp, rol, liq)
+            if correo:
+                st.link_button(f"Escribir a {correo[0]}", correo[1], use_container_width=True)
+            else:
+                st.caption("Agregue su correo en la tabla de partes para enviarle un mensaje ya redactado.")
+    st.caption("El responsable y el estado de cada documento se actualizan en la pestaña Permisos.")
+
+    st.markdown("##### 3. Documentos que prepara el importador")
+    for nombre, texto, aplica in intercambio.guia_documentos(exp):
+        with st.expander(nombre + ("" if aplica else " · no obligatorio en este expediente")):
+            st.write(texto)
+    st.caption("Fuente: lecturas del curso Procesos de Importaciones (módulos 2, 3 y 4) y Reglamento Centroamericano "
+               "sobre la Valoración Aduanera, art. 28.")
+
+    st.markdown("##### 4. Enviar al agente aduanero")
+    st.write("El agente aduanero elabora el DUA, adjunta la documentación y lo transmite por el TICA; el importador "
+             "no transmite directamente al TICA. ImportaCR le entrega al agente los datos ya ordenados:")
+    c1, c2 = st.columns(2)
+    nombre_archivo = "".join(ch if ch.isalnum() else "_" for ch in exp["nombre"]).strip("_") or "expediente"
+    with c1:
+        st.download_button("Descargar paquete para el agente (Excel)", intercambio.paquete_agente(exp, liq),
+                           file_name=f"ImportaCR_{nombre_archivo}.xlsx", use_container_width=True,
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        st.caption("Datos del expediente, liquidación estimada, estado de los documentos y contactos.")
+    with c2:
+        st.download_button("Descargar expediente para compartir (.json)", intercambio.exportar(exp),
+                           file_name=f"ImportaCR_{nombre_archivo}.json", mime="application/json",
+                           use_container_width=True)
+        st.caption("Otra persona lo abre en ImportaCR desde la barra lateral («Abrir expediente recibido») y sigue "
+                   "trabajando con los mismos datos.")
+    correo_agente = intercambio.mailto(exp, "Agente aduanero", liq)
+    if correo_agente:
+        st.link_button(f"Escribir al agente aduanero ({correo_agente[0]})", correo_agente[1], type="primary")
+        st.caption("El correo se abre ya redactado; adjunte los dos archivos descargados.")
+
+    st.markdown("##### 5. Enlaces oficiales")
+    for titulo, url, uso in intercambio.ENLACES:
+        st.markdown(f"[{titulo}]({url}) · {uso}")
+
     st.markdown("##### Hoja de ruta de integración")
-    tabla(["Función", "Versión actual", "Versión propuesta"], [
+    tabla(["Función", "Versión actual (prototipo)", "Versión propuesta"], [
+        ("Expediente compartido", "Archivo .json que cada parte abre en ImportaCR",
+         "Base de datos en línea con acceso por rol y notificaciones"),
+        ("Documentos", "Responsable y estado por documento; correos ya redactados",
+         "Repositorio compartido con control de versiones y carga de archivos por cada parte"),
         ("Tarifas del inciso", "Registro manual con fecha de verificación", "Consulta automática del arancel integrado del TICA"),
         ("Tipo de cambio", "Consulta automática a la API del BCCR (SDDE)", "Histórico y alertas de variación cambiaria"),
         ("Permisos", "Lista de control por tipo de mercancía", "Seguimiento del trámite en la VUCE"),
-        ("Documentos", "Lista de control", "Repositorio compartido con control de versiones"),
         ("Desgravación arancelaria", "CAFTA-DR (Lista de Costa Rica)", "Todos los tratados vigentes")])
 
 # ================================================================== 8. Fuentes

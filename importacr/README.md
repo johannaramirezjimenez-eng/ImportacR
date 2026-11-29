@@ -120,6 +120,7 @@ Si edita un archivo en GitHub (ícono del lápiz → **Commit changes**), la apl
 | `motor.py` | Cálculo de la obligación tributaria (instructivo DGA 2023) y desgravación del CAFTA-DR (Anexo 3.3) |
 | `arancel.py` | Búsqueda en la Lista de Costa Rica y reglas especiales de las Notas Generales |
 | `catalogo.py` | Tipos de mercancía, países y tratados, aduanas, etapas, riesgos, tramos del impuesto específico sobre bebidas alcohólicas y referencias |
+| `intercambio.py` | Intercambio entre las partes: contactos, responsable y estado de cada documento, guía de documentos del importador, correos ya redactados, expediente en archivo (.json) y paquete en Excel para el agente aduanero |
 | `bccr.py` | Consulta del tipo de cambio de referencia al servicio web del BCCR |
 | `casos.py` | Expedientes de demostración y creación de expedientes nuevos |
 | `validacion.py` | Pruebas del motor contra los ejemplos oficiales del instructivo y de los tramos del impuesto específico |
