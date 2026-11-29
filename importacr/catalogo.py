@@ -1,6 +1,37 @@
 """Catálogos de referencia de ImportaCR: mercancías, países, tratados, rutas, riesgos y fuentes."""
 
+from datetime import date
+
 TICA_URL = "https://ticaconsultas.hacienda.go.cr/tica/hdbaranc.aspx"
+
+# Impuesto específico sobre las bebidas alcohólicas (Ley 7972, art. 1, reformado por la Ley 8399).
+# Se cobra por mililitro de alcohol absoluto según el tramo de grado alcohólico, y la Dirección General
+# de Hacienda lo actualiza de oficio cada trimestre según la variación del IPC (Ley 7972, art. 6).
+ESPECIFICO_ALCOHOL = {
+    "resolucion": "MH-DGH-RES-0060-2026",
+    "fecha": "8 de octubre de 2026",
+    "vigente_desde": date(2026, 11, 1),
+    "ajuste": "−0,47 % (variación del IPC)",
+    # (límite superior del tramo en % vol., colones por ml de alcohol absoluto, descripción)
+    "tramos": [(15.0, 3.67, "Hasta 15 %"),
+               (30.0, 4.37, "Más de 15 % y hasta 30 %"),
+               (None, 5.13, "Más de 30 %")],
+}
+
+
+def tramo_alcohol(grado):
+    """Devuelve (tarifa, descripción del tramo) para un grado alcohólico en % vol."""
+    for limite, tarifa, texto in ESPECIFICO_ALCOHOL["tramos"]:
+        if limite is None or grado <= limite:
+            return tarifa, texto
+
+
+def tarifa_alcohol_desactualizada(hoy=None):
+    """True si ya pasó un trimestre desde la última actualización registrada."""
+    hoy = hoy or date.today()
+    v = ESPECIFICO_ALCOHOL["vigente_desde"]
+    meses = (hoy.year - v.year) * 12 + hoy.month - v.month
+    return meses >= 3
 
 # Requisitos no arancelarios por tipo de mercancía (lectura del curso, Módulo 3,
 # "¿Qué permisos requiero y cómo los obtengo?").
@@ -10,7 +41,8 @@ TIPOS = {
                      ("Etiquetado en español", "Ministerio de Salud")]},
     "Bebida alcohólica": {
         "alcohol": True,
-        "nota": "Suelen aplicar selectivo de consumo, INDER, IFAM e impuesto específico por mililitro de alcohol absoluto.",
+        "nota": "Suelen aplicar selectivo de consumo (10 %), INDER, IFAM e impuesto específico por mililitro de "
+                "alcohol absoluto, cuya tarifa depende del grado alcohólico (Ley 7972).",
         "permisos": [("Registro sanitario de bebida alcohólica", "Ministerio de Salud · VUCE"),
                      ("Etiquetado en español conforme al reglamento técnico centroamericano", "Ministerio de Salud")]},
     "Alimento o bebida no alcohólica": {
@@ -165,7 +197,11 @@ CAPITULOS = {
 # Cada término apunta a los códigos (o prefijos) del Sistema Armonizado donde se clasifica.
 SINONIMOS = {
     "whisky": ["220830"], "ron": ["220840"], "ginebra": ["220850"], "vodka": ["220860"],
-    "licor": ["2208"], "vino": ["2204"], "cerveza": ["2203"], "cafe": ["0901"], "chocolate": ["1806"],
+    "licor": ["2208"], "vino": ["2204"], "cerveza": ["2203"],
+    "tequila": ["220890"], "mezcal": ["220890"], "brandy": ["220820"], "cognac": ["220820"], "conac": ["220820"],
+    "pisco": ["220820"], "vino espumoso": ["220410"], "champan": ["220410"], "champagne": ["220410"],
+    "prosecco": ["220410"], "cava": ["220410"], "vermut": ["2205"], "vermouth": ["2205"], "sidra": ["2206"],
+    "sake": ["2206"], "cafe": ["0901"], "chocolate": ["1806"],
     "perfume": ["3303"], "maquillaje": ["3304"], "cosmetico": ["3304"], "serum": ["330499"],
     "crema facial": ["330499"], "protector solar": ["330499"], "champu": ["330510"], "shampoo": ["330510"],
     "jabon": ["3401"], "pasta dental": ["330610"], "celular": ["851713"], "telefono": ["8517"],
@@ -177,7 +213,45 @@ SINONIMOS = {
     "empacadora": ["8422"], "muebles": ["9403"], "silla": ["9401"], "anteojos": ["9004"], "lentes": ["9004"],
     "arroz": ["1006"], "azucar": ["1701"], "leche": ["0401", "0402"], "queso": ["0406"],
     "comida para perros": ["230910"], "alimento para mascotas": ["230910"], "pollo": ["0207"],
-    "aceite de oliva": ["1509"], "harina": ["1101"], "bolsas plasticas": ["3923"],
+    "aceite de oliva": ["1509"],
+    "camaron": ["030616", "030617", "030635", "030636"], "cafetera": ["851671"], "muneca": ["95030021"],
+    "zapatos de cuero": ["6403"], "harina": ["1101"], "bolsas plasticas": ["3923"],
+}
+
+# Línea más probable para términos comunes: (código SAC, motivo). Se usa como recomendación principal.
+RECOMENDADOS = {
+    "whisky": ("2208309000", "Whisky de hasta 60 % vol., que es la graduación habitual de los whiskies comerciales (40 % a 46 %)."),
+    "ron": ("2208401000", "Ron, en su línea específica."),
+    "vodka": ("2208609000", "Vodka de hasta 60 % vol., la graduación habitual."),
+    "ginebra": ("2208500000", "Gin y ginebra."),
+    "cerveza": ("2203000000", "Cerveza de malta."),
+    "tequila": ("2208909000", "Tequila y mezcal no tienen subpartida propia en la lista; se clasifican en «los demás» de 22.08."),
+    "mezcal": ("2208909000", "Se clasifica en «los demás» aguardientes de 22.08."),
+    "brandy": ("2208209000", "Aguardientes de vino o de orujo de uvas de hasta 60 % vol."),
+    "cognac": ("2208209000", "Aguardientes de vino de hasta 60 % vol."),
+    "conac": ("2208209000", "Aguardientes de vino de hasta 60 % vol."),
+    "pisco": ("2208209000", "Aguardiente de uva de hasta 60 % vol."),
+    "vino espumoso": ("2204100000", "Vino espumoso (champán, cava, prosecco)."),
+    "champan": ("2204100000", "Vino espumoso."), "champagne": ("2204100000", "Vino espumoso."),
+    "prosecco": ("2204100000", "Vino espumoso."), "cava": ("2204100000", "Vino espumoso."),
+    "vermut": ("2205100000", "Vermut en recipientes de hasta 2 litros."),
+    "vermouth": ("2205100000", "Vermut en recipientes de hasta 2 litros."),
+    "sidra": ("2206000000", "Las demás bebidas fermentadas (sidra, perada, aguamiel, sake)."),
+    "sake": ("2206000000", "Las demás bebidas fermentadas (sidra, perada, aguamiel, sake)."),
+    "vino": ("2204210000", "Vino en recipientes de hasta 2 litros, la presentación habitual en botella."),
+    "cafe": ("0901210000", "Café tostado sin descafeinar, la presentación más común para la venta."),
+    "celular": ("8517130000", "Teléfonos inteligentes."), "smartphone": ("8517130000", "Teléfonos inteligentes."),
+    "laptop": ("8471300000", "Computadoras portátiles de hasta 10 kg."), "tablet": ("8471300000", "Computadoras portátiles de hasta 10 kg."),
+    "serum": ("3304990000", "Preparaciones para el cuidado de la piel (excepto maquillaje de labios y ojos, manicura y polvos)."),
+    "crema facial": ("3304990000", "Preparaciones para el cuidado de la piel."),
+    "protector solar": ("3304990000", "Preparaciones antisolares y para el cuidado de la piel."),
+    "champu": ("3305100000", "Champúes."), "shampoo": ("3305100000", "Champúes."),
+    "perfume": ("3303000000", "Perfumes y aguas de tocador."),
+    "tenis": ("6404110000", "Calzado de deporte con suela de caucho o plástico y parte superior textil."),
+    "llanta": ("4011100000", "Llantas nuevas para automóviles de turismo."),
+    "cafetera": ("8516710000", "Aparatos eléctricos para preparar café o té."),
+    "muneca": ("9503002100", "Muñecas y muñecos, incluso vestidos."),
+    "refrigeradora": ("8418100000", "Combinaciones de refrigerador y congelador con puertas exteriores separadas."),
 }
 
 # Referencias formales (APA 7) que respaldan el sistema.
@@ -191,6 +265,14 @@ FUENTES = [
     ("Notas generales de la Lista de Costa Rica",
      "Ministerio de Comercio Exterior. (s. f.). *Notas generales. Lista arancelaria de la República de Costa Rica* (Anexo 3.3).",
      "https://www.comex.go.cr/media/4094/00_notas-generales-lista-arancelaria-de-la-republica-de-costa-rica.pdf"),
+    ("Impuesto específico sobre las bebidas alcohólicas",
+     "Dirección General de Hacienda. (2026). *Resolución MH-DGH-RES-0060-2026: actualización de los montos del "
+     "impuesto específico por cada mililitro de alcohol absoluto*. Ministerio de Hacienda.",
+     None),
+    ("Tipo de cambio de referencia",
+     "Banco Central de Costa Rica. (s. f.). *Estándar de la API del Sistema de Divulgación de Datos Económicos "
+     "(SDDE)* [Documentación técnica].",
+     "https://gee.bccr.fi.cr/indicadoreseconomicos/Documentos/DocumentosMetodologiasNotasTecnicas/Estandar_API_SDDE.pdf"),
     ("Tarifas vigentes y notas técnicas",
      "Ministerio de Hacienda. (s. f.). *Consulta del arancel integrado* [Sistema TICA].",
      TICA_URL),
@@ -200,6 +282,8 @@ NORMATIVA = [
     "Ley General de Aduanas (Ley 7557) y CAUCA / RECAUCA",
     "Ley de Fortalecimiento de las Finanzas Públicas (Ley 9635): Impuesto al Valor Agregado",
     "Ley 6946: impuesto del 1 % sobre el valor aduanero",
+    "Ley 7972: impuesto específico sobre las bebidas alcohólicas, reformada por la Ley 8399 (base en mililitros de alcohol absoluto)",
+    "Ley de Consolidación de Impuestos Selectivos de Consumo (Ley 4961)",
     "Tratado de Libre Comercio República Dominicana–Centroamérica–Estados Unidos (Ley 8622)",
     "Leyes aprobatorias de los demás tratados comerciales vigentes",
 ]

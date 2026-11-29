@@ -9,8 +9,9 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import arancel
+import bccr
 from casos import demostraciones, documentos_de, nuevo
-from catalogo import (ETAPAS, FUENTES, NORMATIVA, PAISES, PUERTOS, RIESGOS,
+from catalogo import (ESPECIFICO_ALCOHOL, tarifa_alcohol_desactualizada, tramo_alcohol, ETAPAS, FUENTES, NORMATIVA, PAISES, PUERTOS, RIESGOS,
                       TICA_URL, TIPOS)
 from motor import calcular, colones, costo_bodega, desgravacion_cafta, pct
 
@@ -41,6 +42,10 @@ table.t td{border-bottom:1px solid #e6edf3;padding:7px 8px;vertical-align:top}
 table.t td.n,table.t th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 table.t td small{display:block;color:#5a6b80;font-size:.78rem}
 table.t tr.sum td{font-weight:700;border-top:2px solid #10223a}
+.reco{border:2px solid #1f7fb5;border-radius:10px;padding:.9rem 1.1rem;margin:.4rem 0 .8rem;background:#f1f6fb}
+.reco .t{font-size:.78rem;font-weight:700;color:#1f7fb5;text-transform:none}
+.reco .c{font-size:1.5rem;font-weight:700;color:#10223a;margin:.1rem 0}
+.reco .m{font-size:.85rem;color:#4a5b70}
 .nivel{display:inline-block;min-width:1.8rem;text-align:center;font-weight:700;border-radius:6px;padding:1px 6px;color:#10223a}
 </style>""", unsafe_allow_html=True)
 
@@ -60,7 +65,10 @@ def campo(exp, clave, etiqueta, ruta=None, **kw):
     """Campo numérico ligado al expediente."""
     destino = exp if ruta is None else exp[ruta]
     k = f"{exp['id']}.{ruta or ''}.{clave}"
-    destino[clave] = st.number_input(etiqueta, value=float(destino[clave]), key=k, **kw)
+    if k in st.session_state:   # el valor ya lo fijó la sesión (por ejemplo, la consulta al BCCR)
+        destino[clave] = st.number_input(etiqueta, key=k, **kw)
+    else:
+        destino[clave] = st.number_input(etiqueta, value=float(destino[clave]), key=k, **kw)
     return destino[clave]
 
 
@@ -72,6 +80,48 @@ def estado_tarifas(exp):
     if exp["referencia_tarifas"]:
         return "ok", "Tarifas de referencia oficial"
     return "alerta", "Tarifas sin verificar"
+
+
+def token_bccr():
+    """Token de la API del BCCR guardado en los Secrets de Streamlit ([bccr] token = "...")."""
+    try:
+        tok = str(st.secrets["bccr"]["token"]).strip()
+        return tok or None
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def tc_bccr(fecha, token):
+    return bccr.tipo_cambio_venta(fecha, token)
+
+
+def aplicar_tc_bccr(exp, fecha=None):
+    """Consulta el BCCR y actualiza el tipo de cambio del expediente."""
+    fecha = fecha or st.session_state.get(f"{exp['id']}.tc_fecha") or date.today()
+    tok = token_bccr()
+    if not tok:
+        return False
+    try:
+        valor, fecha_dato = tc_bccr(fecha, tok)
+    except bccr.TokenInvalido:
+        st.session_state["bccr_error"] = "token"
+        return False
+    except Exception:
+        st.session_state["bccr_error"] = "servicio"
+        return False
+    st.session_state.pop("bccr_error", None)
+    exp["tc"] = valor
+    exp["tc_fuente"] = {"fecha": fecha_dato, "valor": valor, "consulta": fecha}
+    st.session_state[f"{exp['id']}..tc"] = float(valor)
+    return True
+
+
+# Al abrir la aplicación, los expedientes toman el tipo de cambio vigente del BCCR.
+if not st.session_state.get("tc_inicial"):
+    st.session_state.tc_inicial = True
+    for _e in exps:
+        aplicar_tc_bccr(_e, date.today())
 
 
 def kpis(items):
@@ -121,6 +171,7 @@ def dialogo_nuevo(inciso_inicial=""):
             bloqueo = any(t == "bloquea" for t, _ in arancel.notas_cafta(fila["codigo"], origen))
             if d["aplica"] and not bloqueo:
                 exp["tasas"]["pref"] = d["tasa"]
+        aplicar_tc_bccr(exp, date.today())
         exps.append(exp)
         st.session_state.activo = exp["id"]
         st.rerun()
@@ -165,19 +216,52 @@ if exp["demo"]:
 st.markdown(f'<div class="cab"><h1>{exp["nombre"]}</h1><p>{exp["descripcion"]}</p>{html_chips}</div>',
             unsafe_allow_html=True)
 
-tabs = st.tabs(["Liquidación", "Clasificación", "Logística", "Permisos", "Riesgos", "Costos",
+tabs = st.tabs(["Clasificación", "Liquidación", "Logística", "Permisos", "Riesgos", "Costos",
                 "Colaboración", "Fuentes"])
 
-# ================================================================== 1. Liquidación
-with tabs[0]:
+# ================================================================== 2. Liquidación
+with tabs[1]:
     izq, der = st.columns([1, 1.25], gap="large")
     with izq:
         st.subheader("Valor aduanero")
         campo(exp, "fob", "Valor FOB (US$)", min_value=0.0, step=100.0)
         campo(exp, "flete", "Flete internacional (US$)", min_value=0.0, step=50.0)
         campo(exp, "seguro", "Seguro (US$)", min_value=0.0, step=10.0)
-        campo(exp, "tc", "Tipo de cambio de venta (¢ por US$)", min_value=0.0, step=1.0,
-              help="Tipo de cambio del BCCR a la fecha de aceptación del DUA.")
+        c1, c2 = st.columns([1.4, 1])
+        with c1:
+            campo(exp, "tc", "Tipo de cambio de venta (¢ por US$)", min_value=0.0, step=0.01,
+                  help="Tipo de cambio de referencia de venta del BCCR a la fecha de aceptación del DUA.")
+        with c2:
+            st.date_input("Fecha del tipo de cambio", value=date.today(), max_value=date.today(),
+                          key=f"{exp['id']}.tc_fecha", format="DD/MM/YYYY",
+                          on_change=aplicar_tc_bccr, args=(exp,),
+                          help="Al cambiar la fecha, la aplicación consulta el BCCR automáticamente.")
+        hay_token = token_bccr() is not None
+        st.button("Actualizar tipo de cambio del BCCR", on_click=aplicar_tc_bccr, args=(exp,),
+                  disabled=not hay_token, use_container_width=True)
+        fuente_tc = exp.get("tc_fuente")
+        if fuente_tc and abs(exp["tc"] - fuente_tc["valor"]) < 1e-9:
+            dia = fuente_tc["fecha"].strftime("%d/%m/%Y")
+            nota = ("" if fuente_tc["fecha"] == fuente_tc.get("consulta", fuente_tc["fecha"]) else
+                    f" (último dato publicado antes del {fuente_tc['consulta'].strftime('%d/%m/%Y')})")
+            st.markdown(f'<p class="fuente">Fuente: Banco Central de Costa Rica, tipo de cambio de referencia de venta '
+                        f'(indicador 318) del {dia}{nota}, consultado en línea.</p>', unsafe_allow_html=True)
+        elif exp["tc"] <= 0:
+            st.markdown('<p class="fuente">Consulte el tipo de cambio del BCCR o ingréselo manualmente.</p>',
+                        unsafe_allow_html=True)
+        else:
+            st.markdown('<p class="fuente">Tipo de cambio ingresado manualmente.</p>', unsafe_allow_html=True)
+        error = st.session_state.get("bccr_error")
+        if error == "token":
+            st.warning("El BCCR rechazó el token. Puede estar vencido o mal copiado: genere uno nuevo en el sitio de "
+                       "Indicadores Económicos y actualícelo en los Secrets de la aplicación. Mientras tanto, puede "
+                       "ingresar el tipo de cambio manualmente.")
+        elif error == "servicio":
+            st.warning("No fue posible consultar el servicio del BCCR en este momento. Puede ingresar el tipo de "
+                       "cambio manualmente o intentar de nuevo más tarde.")
+        elif not hay_token:
+            st.caption("La consulta automática requiere el token de la API del BCCR en los Secrets de la aplicación "
+                       "(ver README).")
 
         st.subheader("Tarifas del inciso")
         c1, c2, c3 = st.columns(3)
@@ -193,7 +277,7 @@ with tabs[0]:
         if exp["referencia_tarifas"] and not exp["verificacion"]["fecha"]:
             st.markdown(f'<p class="fuente">Fuente: {exp["referencia_tarifas"]}.</p>', unsafe_allow_html=True)
         else:
-            st.markdown(f'<p class="fuente">Fuente: arancel integrado del TICA · {texto_estado.lower()}.</p>',
+            st.markdown(f'<p class="fuente">Fuente: arancel integrado del TICA · {texto_estado[0].lower() + texto_estado[1:]}.</p>',
                         unsafe_allow_html=True)
 
         if exp["tratado"]:
@@ -220,7 +304,30 @@ with tabs[0]:
             with c2:
                 campo(exp, "por_caja", "Unidades por caja", ruta="alcohol", min_value=0.0, step=1.0)
                 campo(exp, "grado", "Grado alcohólico (% vol.)", ruta="alcohol", min_value=0.0, step=1.0)
-            campo(exp, "esp", "Tarifa (¢ por ml de alcohol absoluto)", ruta="tasas", min_value=0.0, step=0.1)
+            alc = exp["alcohol"]
+            alc.setdefault("auto", False)
+            alc["auto"] = st.toggle("Usar la tarifa vigente según el grado alcohólico", value=alc["auto"],
+                                    key=f"{exp['id']}.alcohol.auto")
+            tarifa_vig, tramo_txt = tramo_alcohol(alc["grado"])
+            if alc["auto"]:
+                exp["tasas"]["esp"] = tarifa_vig
+                st.markdown(f"**Tarifa aplicada:** {colones(tarifa_vig)} por ml de alcohol absoluto · tramo "
+                            f"{tramo_txt.lower()}")
+            else:
+                campo(exp, "esp", "Tarifa (¢ por ml de alcohol absoluto)", ruta="tasas", min_value=0.0, step=0.01)
+                if abs(exp["tasas"]["esp"] - tarifa_vig) > 0.005:
+                    st.info(f"La tarifa vigente para el tramo {tramo_txt.lower()} es {colones(tarifa_vig)}. "
+                            "Se está usando un valor manual.")
+            ea = ESPECIFICO_ALCOHOL
+            st.markdown(f'<p class="fuente">Fuente: resolución {ea["resolucion"]} de la Dirección General de '
+                        f'Hacienda, vigente desde el {ea["vigente_desde"].strftime("%d/%m/%Y")} '
+                        f'(Ley 7972, art. 1).</p>', unsafe_allow_html=True)
+            if tarifa_alcohol_desactualizada():
+                st.warning("La tarifa se actualiza cada trimestre según el IPC y ya pasó un trimestre desde la última "
+                           "resolución registrada. Confirme el monto vigente antes de liquidar.")
+            with st.expander("Tramos del impuesto específico"):
+                tabla(["Grado alcohólico", "¢ por ml de alcohol absoluto"],
+                      [(texto, colones(tarifa)) for _, tarifa, texto in ea["tramos"]], numericas=(1,))
 
         st.subheader("Ingreso al país")
         c1, c2 = st.columns(2)
@@ -235,7 +342,8 @@ with tabs[0]:
     liq = calcular(exp)
     with der:
         if liq["va"] <= 0:
-            st.info("Ingrese el valor FOB, el flete, el seguro y el tipo de cambio para generar la liquidación.")
+            st.info("Para generar la liquidación se necesitan el valor FOB, el flete, el seguro y el tipo de cambio. "
+                    "Use el botón «Actualizar tipo de cambio del BCCR» o ingrese el valor manualmente.")
         else:
             st.markdown('<div class="etq">Obligación tributaria estimada</div>'
                         f'<div class="total">{colones(liq["obligacion"])}</div>'
@@ -277,32 +385,50 @@ with tabs[0]:
             st.download_button("Descargar liquidación (CSV)", csv.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"liquidacion_{exp['nombre'].replace(' ', '_')}.csv", mime="text/csv")
 
-# ================================================================== 2. Clasificación
-with tabs[1]:
+# ================================================================== 1. Clasificación
+with tabs[0]:
     st.subheader("Buscador arancelario")
     st.caption("Busque por palabra, nombre comercial o código. Los resultados provienen de la Lista de Costa Rica del "
                "CAFTA-DR (Anexo 3.3); las tarifas vigentes se confirman en el arancel integrado del TICA.")
     consulta = st.text_input("Producto o código", placeholder="Ej.: whisky, maquillaje, 8422, café",
                              label_visibility="collapsed")
-    resultados = arancel.buscar(consulta) if consulta else []
+    resultados, recomendado, motivo = arancel.buscar(consulta) if consulta else ([], None, "")
     if consulta and not resultados:
-        st.warning("No se encontraron líneas. Pruebe con otra palabra o con los primeros dígitos del código.")
+        st.warning("No se encontraron líneas. Pruebe con otra palabra, con el singular o con los primeros dígitos "
+                   "del código; también puede buscar por descripción en el arancel integrado del TICA.")
     if resultados:
-        df = pd.DataFrame([{"Código SAC": arancel.formato_codigo(f["codigo"]), "Descripción": f["descripcion"],
-                            "Capítulo": f'{f["capitulo"]:02d} · {f["capitulo_nombre"]}',
-                            "Tasa base (%)": f["base"], "Categoría CAFTA-DR": f["categoria"]} for f in resultados])
-        sel = st.dataframe(df, hide_index=True, use_container_width=True, on_select="rerun",
-                           selection_mode="single-row", height=min(420, 38 + 35 * len(df)))
-        st.caption(f"{len(resultados)} resultados. Seleccione una fila para ver el detalle.")
-        filas_sel = sel.selection.rows if sel and sel.selection else []
-        if filas_sel:
-            f = resultados[filas_sel[0]]
-            st.markdown(f"#### {arancel.formato_codigo(f['codigo'])}")
+        if recomendado:
+            hermanas = [h for h in arancel.subpartida(recomendado["codigo"]) if h["codigo"] != recomendado["codigo"]]
+            contexto = ("<br>Misma subpartida: " + " · ".join(
+                f'{arancel.formato_codigo(h["codigo"])} {h["descripcion"]}' for h in hermanas[:3])) if hermanas else ""
+            st.markdown(
+                f'<div class="reco"><div class="t">Clasificación recomendada</div>'
+                f'<div class="c">{arancel.formato_codigo(recomendado["codigo"])}</div>'
+                f'<div>{recomendado["descripcion"]} · Capítulo {recomendado["capitulo"]:02d}, {recomendado["capitulo_nombre"]}</div>'
+                f'<div class="m">{motivo}{contexto}</div></div>', unsafe_allow_html=True)
+        else:
+            st.info("La búsqueda corresponde a varias líneas posibles. Revise las descripciones y las características "
+                    "del producto (material, uso, presentación) para elegir la correcta.")
+
+        otros = [f for f in resultados if f is not recomendado]
+        sel_fila = None
+        if otros:
+            st.markdown("**Otras opciones**" if recomendado else "**Opciones encontradas**")
+            df = pd.DataFrame([{"Código SAC": arancel.formato_codigo(f["codigo"]), "Descripción": f["descripcion"],
+                                "Capítulo": f'{f["capitulo"]:02d} · {f["capitulo_nombre"]}',
+                                "Tasa base (%)": f["base"], "Categoría CAFTA-DR": f["categoria"]} for f in otros])
+            sel = st.dataframe(df, hide_index=True, use_container_width=True, on_select="rerun",
+                               selection_mode="single-row", height=min(380, 38 + 35 * len(df)))
+            filas_sel = sel.selection.rows if sel and sel.selection else []
+            if filas_sel:
+                sel_fila = otros[filas_sel[0]]
+            st.caption("Seleccione una fila para ver su detalle." if recomendado else
+                       f"{len(otros)} resultados. Seleccione una fila para ver su detalle.")
+
+        f = sel_fila or recomendado
+        if f:
+            st.markdown(f"#### Detalle de {arancel.formato_codigo(f['codigo'])}")
             st.write(f["descripcion"])
-            hermanas = [h for h in arancel.subpartida(f["codigo"]) if h["codigo"] != f["codigo"]]
-            if hermanas:
-                st.caption("Otras líneas de la misma subpartida: " +
-                           " · ".join(f'{arancel.formato_codigo(h["codigo"])} {h["descripcion"]}' for h in hermanas[:6]))
             c1, c2 = st.columns([1.2, 1])
             with c1:
                 anio = st.number_input("Año de importación", min_value=2006, max_value=2040,
@@ -323,8 +449,9 @@ with tabs[1]:
                 st.link_button("Verificar en el TICA", TICA_URL, use_container_width=True)
                 if st.button("Crear expediente con este código", type="primary", use_container_width=True):
                     dialogo_nuevo(arancel.formato_codigo(f["codigo"]))
-            st.caption("La tasa base corresponde al arancel de nación más favorecida vigente al 1 de enero de 2003; "
-                       "no equivale al DAI actual.")
+            st.caption("La recomendación orienta la búsqueda; la clasificación definitiva se determina con las Reglas "
+                       "Generales de Interpretación del Sistema Armonizado y la confirma el agente aduanero. La tasa base "
+                       "corresponde al arancel de nación más favorecida vigente al 1 de enero de 2003, no al DAI actual.")
 
     st.divider()
     st.subheader("Ficha normativa del expediente")
@@ -339,6 +466,9 @@ with tabs[1]:
                     ("INDER", t["inder"]), ("IFAM", t["ifam"]), ("IVA", t["iva"])]
         st.markdown("**Tarifas aplicadas:** " + ", ".join(f"{n} {pct(v, 2)}" for n, v in vigentes if v) +
                     (f", específico {colones(t['esp'])} por ml" if exp["alcohol"] else ""))
+        if exp.get("no_aplican"):
+            st.markdown("**Tributos del inciso que no aplican al caso:** " +
+                        "; ".join(f"{n} ({m})" for n, m in exp["no_aplican"]) + ".")
         st.markdown(f'<span class="chip {nivel}">{texto_estado}</span>', unsafe_allow_html=True)
     st.markdown("**Obligaciones del importador:** autodeterminación de los tributos, declaración correcta del valor "
                 "aduanero, transmisión del DUA por medio de un agente aduanero y cumplimiento de los requisitos no "
@@ -346,30 +476,53 @@ with tabs[1]:
 
 # ================================================================== 3. Logística
 with tabs[2]:
+    etapas = exp.get("etapas", ETAPAS)
+    opt = exp.get("dias_opt")
     total_dias = sum(exp["dias"])
-    st.subheader(f"Ruta de la importación · {total_dias} días estimados")
-    st.caption(f"Transporte {exp['transporte'].lower()} con ingreso por {exp['puerto']}. Las etapas siguen el flujo del "
-               "despacho en el TICA; los plazos son estimaciones editables.")
+    titulo = (f"Ruta de la importación · {total_dias} días en el escenario inicial, {sum(opt)} optimizado"
+              if opt else f"Ruta de la importación · {total_dias} días estimados")
+    st.subheader(titulo)
+    st.caption(f"Transporte {exp['transporte'].lower()} con ingreso por {exp['puerto']}. "
+               + ("Etapas y plazos del informe del caso; son estimaciones editables." if "etapas" in exp else
+                  "Las etapas siguen el flujo del despacho en el TICA; los plazos son estimaciones editables."))
+    if opt:
+        ahorro = total_dias - sum(opt)
+        kpis([("Escenario inicial", f"{total_dias} días", "", ""),
+              ("Escenario optimizado", f"{sum(opt)} días", "", ""),
+              ("Reducción", f"{ahorro} días", f"{pct(ahorro / total_dias * 100, 2)} del plazo inicial" if total_dias else "", "")])
     c1, c2 = st.columns([1, 1.6], gap="large")
     with c1:
-        editado = st.data_editor(pd.DataFrame({"Etapa": ETAPAS, "Días": exp["dias"]}), hide_index=True,
-                                 disabled=["Etapa"], use_container_width=True, key=f"{exp['id']}.dias",
-                                 column_config={"Días": st.column_config.NumberColumn(min_value=0, step=1)})
-        exp["dias"] = [int(x or 0) for x in editado["Días"]]
+        datos = {"Etapa": etapas, "Días": exp["dias"]} if not opt else \
+                {"Etapa": etapas, "Inicial": exp["dias"], "Optimizado": opt}
+        numcol = st.column_config.NumberColumn(min_value=0, step=1)
+        editado = st.data_editor(pd.DataFrame(datos), hide_index=True, disabled=["Etapa"],
+                                 use_container_width=True, key=f"{exp['id']}.dias",
+                                 column_config={k: numcol for k in datos if k != "Etapa"})
+        if opt:
+            exp["dias"] = [int(x or 0) for x in editado["Inicial"]]
+            exp["dias_opt"] = opt = [int(x or 0) for x in editado["Optimizado"]]
+        else:
+            exp["dias"] = [int(x or 0) for x in editado["Días"]]
+        total_dias = sum(exp["dias"])
     with c2:
-        inicio, barras = 0, []
-        for etapa, dias in zip(ETAPAS, exp["dias"]):
-            barras.append((etapa, inicio, dias))
-            inicio += dias
-        fig = go.Figure(go.Bar(y=[b[0] for b in barras][::-1], x=[b[2] for b in barras][::-1],
-                               base=[b[1] for b in barras][::-1], orientation="h", marker_color=AZUL,
-                               text=[f"{b[2]} d" for b in barras][::-1], textposition="outside"))
-        fig.update_layout(height=380, margin=dict(l=10, r=30, t=10, b=10), xaxis_title="Días desde la cotización",
+        def serie(dias, nombre, color):
+            inicio, bases = 0, []
+            for d in dias:
+                bases.append(inicio)
+                inicio += d
+            return go.Bar(y=etapas[::-1], x=dias[::-1], base=bases[::-1], orientation="h", name=nombre,
+                          marker_color=color, text=[f"{d} d" for d in dias][::-1], textposition="outside")
+        fig = go.Figure([serie(exp["dias"], "Inicial", AZUL)] + ([serie(opt, "Optimizado", VERDE)] if opt else []))
+        fig.update_layout(height=380 if not opt else 440, margin=dict(l=10, r=30, t=10, b=10),
+                          xaxis_title="Días desde el inicio", barmode="group", showlegend=bool(opt),
+                          legend=dict(orientation="h", y=1.08, x=0),
                           plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
                           xaxis=dict(gridcolor="#e6edf3"))
         st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
-    if total_dias:
-        mayor = ETAPAS[exp["dias"].index(max(exp["dias"]))]
+    if exp.get("nota_logistica"):
+        st.info(exp["nota_logistica"])
+    elif total_dias:
+        mayor = etapas[exp["dias"].index(max(exp["dias"]))]
         st.info(f"La etapa más larga es «{mayor.lower()}» ({max(exp['dias'])} días, "
                 f"{max(exp['dias']) / total_dias:.0%} del total). Tramitar las notas técnicas en paralelo con la "
                 "producción evita que el permiso detenga la mercancía en el depósito fiscal.")
@@ -473,7 +626,7 @@ with tabs[6]:
     st.markdown("##### Hoja de ruta de integración")
     tabla(["Función", "Versión actual", "Versión propuesta"], [
         ("Tarifas del inciso", "Registro manual con fecha de verificación", "Consulta automática del arancel integrado del TICA"),
-        ("Tipo de cambio", "Registro manual", "Servicio web de indicadores económicos del BCCR"),
+        ("Tipo de cambio", "Consulta automática a la API del BCCR (SDDE)", "Histórico y alertas de variación cambiaria"),
         ("Permisos", "Lista de control por tipo de mercancía", "Seguimiento del trámite en la VUCE"),
         ("Documentos", "Lista de control", "Repositorio compartido con control de versiones"),
         ("Desgravación arancelaria", "CAFTA-DR (Lista de Costa Rica)", "Todos los tratados vigentes")])
@@ -482,7 +635,7 @@ with tabs[6]:
 with tabs[7]:
     st.subheader("Fuentes y normativa")
     for tema, ref, url in FUENTES:
-        st.markdown(f"**{tema}**  \n{ref} [{url}]({url})")
+        st.markdown(f"**{tema}**  \n{ref}" + (f" [{url}]({url})" if url else ""))
     st.markdown("##### Marco normativo")
     st.markdown("\n".join(f"- {n}" for n in NORMATIVA))
     st.markdown("##### Criterios de cálculo")
@@ -492,6 +645,8 @@ with tabs[7]:
         "el INDER y el IFAM acumulan los tributos anteriores; el IVA se calcula sobre el valor aduanero más todos los "
         "tributos y cargos.\n"
         "- El trato preferencial sustituye el DAI y la Ley 6946 por la tasa del tratado.\n"
+        "- El impuesto específico sobre bebidas alcohólicas se calcula sobre los mililitros de alcohol absoluto "
+        "(volumen × grado alcohólico) con la tarifa del tramo correspondiente, y se suma a la base del IVA.\n"
         "- En el CAFTA-DR, el año uno es 2006 (Anexo 3.3, párrafos 4 y 5) y las tasas de transición se redondean hacia "
         "abajo al décimo de punto porcentual (párrafo 3).\n"
         "- La herramienta es de planificación y verificación: la declaración y la liquidación oficial corresponden al "

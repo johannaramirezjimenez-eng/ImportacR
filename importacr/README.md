@@ -75,6 +75,30 @@ gatherUsageStats = false
 5. Cuando cargue, copie el enlace del navegador (por ejemplo `https://importacr.streamlit.app`).
    **Ese es el enlace que se envía al profesor.** No necesita cuenta ni instalar nada.
 
+### Paso 6. Conectar el tipo de cambio del BCCR
+
+La aplicación toma el tipo de cambio de referencia de venta (indicador 318) directamente del Banco Central de
+Costa Rica: lo consulta al abrirse, al crear un expediente y cada vez que se cambia la fecha del tipo de cambio.
+Usa la API del Sistema de Divulgación de Datos Económicos (SDDE), que reemplazó al servicio web anterior del BCCR.
+Es gratuita, pero pide un token personal:
+
+1. Entre al sitio de Indicadores Económicos del BCCR (**https://sdd.bccr.fi.cr**) y regístrese con su correo.
+2. Inicie sesión, vaya a **Mi perfil** y genere un **token**. Cópielo completo.
+3. En **https://share.streamlit.io**, junto a su aplicación, haga clic en los tres puntos **⋮** → **Settings** → **Secrets**.
+4. Pegue lo siguiente, reemplazando el texto entre comillas por su token, y haga clic en **Save**:
+
+```toml
+[bccr]
+token = "EL_TOKEN_GENERADO_EN_MI_PERFIL"
+```
+
+**Importante:** el token es una contraseña personal. Va solo en *Secrets* de Streamlit; nunca lo suba a GitHub,
+porque el repositorio es público. Si antes había guardado `nombre` y `correo`, ya no hacen falta.
+
+Si el BCCR rechaza el token (vencido o mal copiado), la aplicación lo indica. Si el servicio no responde, también
+lo avisa y permite escribir el tipo de cambio manualmente. Para probar el token en una computadora:
+`BCCR_TOKEN=su_token python bccr.py`.
+
 ### Cambios posteriores
 
 Si edita un archivo en GitHub (ícono del lápiz → **Commit changes**), la aplicación se actualiza sola en uno o dos minutos.
@@ -95,15 +119,35 @@ Si edita un archivo en GitHub (ícono del lápiz → **Commit changes**), la apl
 | `app.py` | Interfaz: expedientes, liquidación, clasificación, logística, permisos, riesgos, costos, colaboración y fuentes |
 | `motor.py` | Cálculo de la obligación tributaria (instructivo DGA 2023) y desgravación del CAFTA-DR (Anexo 3.3) |
 | `arancel.py` | Búsqueda en la Lista de Costa Rica y reglas especiales de las Notas Generales |
-| `catalogo.py` | Tipos de mercancía, países y tratados, aduanas, etapas, riesgos y referencias |
+| `catalogo.py` | Tipos de mercancía, países y tratados, aduanas, etapas, riesgos, tramos del impuesto específico sobre bebidas alcohólicas y referencias |
+| `bccr.py` | Consulta del tipo de cambio de referencia al servicio web del BCCR |
 | `casos.py` | Expedientes de demostración y creación de expedientes nuevos |
-| `validacion.py` | Pruebas del motor contra los ejemplos oficiales del instructivo |
+| `validacion.py` | Pruebas del motor contra los ejemplos oficiales del instructivo y de los tramos del impuesto específico |
 | `data/cafta_cr.json` | 7 534 líneas de la Lista de Costa Rica (código SAC, descripción, tasa base y categoría) |
 
 ## Validación
 
 El motor reproduce los ejemplos oficiales del instructivo de la DGA (2023): whisky (sección M) y ron con
-trato preferencial (sección N). Las tarifas vigentes de cada inciso se confirman en el arancel integrado
+trato preferencial (sección N). Esas pruebas conservan la tarifa de ¢4,80 por ml del ejemplo oficial; los
+expedientes usan la tarifa vigente del impuesto específico sobre bebidas alcohólicas.
+
+## Impuesto específico sobre bebidas alcohólicas (Ley 7972)
+
+Tarifas vigentes desde el 1 de noviembre de 2026 (resolución MH-DGH-RES-0060-2026, ajuste de −0,47 % por IPC):
+
+| Grado alcohólico | ¢ por ml de alcohol absoluto |
+|---|---|
+| Hasta 15 % | 3,67 |
+| Más de 15 % y hasta 30 % | 4,37 |
+| Más de 30 % | 5,13 |
+
+La Dirección General de Hacienda actualiza estos montos cada trimestre. Cuando salga una resolución nueva,
+basta con cambiar `ESPECIFICO_ALCOHOL` en `catalogo.py` (número, fecha, vigencia y tramos) y los valores
+esperados en `validacion.py`. La app avisa cuando ya pasó un trimestre desde la última resolución registrada.
+
+## Tarifas de cada inciso
+
+Las tarifas vigentes de cada inciso se confirman en el arancel integrado
 del TICA: https://ticaconsultas.hacienda.go.cr/tica/hdbaranc.aspx
 
 ## Ejecutar en una computadora (opcional)

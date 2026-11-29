@@ -1,10 +1,11 @@
 """Búsqueda en la Lista de Costa Rica del CAFTA-DR y reglas especiales de sus Notas Generales."""
 import json
+import re
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-from catalogo import CAPITULOS, SINONIMOS
+from catalogo import CAPITULOS, RECOMENDADOS, SINONIMOS
 
 DATA = Path(__file__).parent / "data" / "cafta_cr.json"
 
@@ -36,27 +37,76 @@ def lista():
     return filas
 
 
+def _esta(palabra, texto):
+    """Coincidencia al inicio de palabra, tolerante a plurales simples (celulares → celular,
+    camarones → camaron). Exigir el inicio de palabra evita falsos positivos como "vino" en "bovino"."""
+    candidatas = [palabra] + [palabra[: -len(fin)] for fin in ("es", "s")
+                              if palabra.endswith(fin) and len(palabra) - len(fin) >= 3]
+    return any(re.search(rf"\b{re.escape(c)}", texto) for c in candidatas)
+
+
+_GENERICAS = ("otros", "otras", "los demas", "las demas", "sin descripcion")
+
+
+def _puntaje(fila, palabras, frase):
+    desc = normalizar(fila["descripcion"])
+    p = sum(10 for w in palabras if _esta(w, desc))          # palabras presentes en la descripción
+    p += sum(3 for w in palabras if not _esta(w, desc) and _esta(w, fila["_busqueda"]))  # solo en el capítulo
+    if frase and frase in desc:
+        p += 15                                          # la frase completa aparece tal cual
+    if desc.startswith(_GENERICAS):
+        p -= 6                                           # "Otros" o "Las demás" es menos específico
+    return p
+
+
 def buscar(consulta, limite=60):
+    """Devuelve (resultados ordenados del más al menos probable, recomendación, motivo)."""
     q = normalizar(consulta).strip()
     if not q:
-        return []
+        return [], None, ""
     filas = lista()
     digitos = "".join(ch for ch in q if ch.isdigit())
     if digitos and len(digitos) >= 2 and not any(ch.isalpha() for ch in q):
-        return [f for f in filas if f["codigo"].startswith(digitos)][:limite]
-
-    prefijos = []
-    for termino, codigos in SINONIMOS.items():
-        if termino in q:
-            prefijos += codigos
-    por_sinonimo = [f for f in filas if any(f["codigo"].startswith(p) for p in prefijos)]
+        res = [f for f in filas if f["codigo"].startswith(digitos)][:limite]
+        exacta = next((f for f in res if f["codigo"] == digitos[:10]), None)
+        if exacta:
+            return res, exacta, "Coincide exactamente con el código buscado."
+        if len(res) == 1:
+            return res, res[0], "Es la única línea que corresponde a ese código."
+        return res, None, ""
 
     palabras = [p for p in q.split() if len(p) >= 3]
-    por_texto = []
-    if palabras:
-        por_texto = [f for f in filas if all(p in f["_busqueda"] for p in palabras)
-                     and f not in por_sinonimo]
-    return (por_sinonimo + por_texto)[:limite]
+    prefijos, recomendado, motivo = [], None, ""
+    # Los términos más largos van primero, para que "vino espumoso" prevalezca sobre "vino".
+    for termino, codigos in sorted(SINONIMOS.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"\b{re.escape(termino)}(es|s)?\b", q):
+            prefijos += codigos
+            if termino in RECOMENDADOS and not recomendado:
+                recomendado, motivo = RECOMENDADOS[termino]
+    por_sinonimo = [f for f in filas if any(f["codigo"].startswith(p) for p in prefijos)]
+    vistos = {f["codigo"] for f in por_sinonimo}
+    por_texto = [f for f in filas if palabras and f["codigo"] not in vistos
+                 and all(_esta(p, f["_busqueda"]) for p in palabras)]
+    if palabras and not por_texto and not por_sinonimo:
+        # Sin coincidencia completa: se aceptan líneas con al menos una de las palabras.
+        por_texto = [f for f in filas if any(_esta(p, normalizar(f["descripcion"])) for p in palabras)]
+    por_texto.sort(key=lambda f: -_puntaje(f, palabras, q))
+
+    por_sinonimo.sort(key=lambda f: -_puntaje(f, palabras, q))
+    resultados = (por_sinonimo + por_texto)[:limite]
+    if recomendado:
+        top = next((f for f in resultados if f["codigo"] == recomendado), None)
+        if top:
+            resultados.remove(top)
+            return [top] + resultados, top, motivo
+    if len(por_sinonimo) == 1:
+        return resultados, por_sinonimo[0], "Es la línea que corresponde al nombre comercial buscado."
+    candidatos = por_sinonimo or por_texto
+    if candidatos:
+        puntajes = [_puntaje(f, palabras, q) for f in candidatos[:2]]
+        if len(candidatos) == 1 or (puntajes[0] > puntajes[1] and puntajes[0] >= 10):
+            return resultados, candidatos[0], "Es la descripción que mejor coincide con las palabras buscadas."
+    return resultados, None, ""
 
 
 def subpartida(codigo):

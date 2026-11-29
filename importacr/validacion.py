@@ -1,10 +1,13 @@
 """
 Validación del motor de cálculo contra los ejemplos oficiales del
 Instructivo de cálculo de la obligación tributaria (DGA, 2023)
-y contra las reglas de desgravación del Anexo 3.3 del CAFTA-DR.
+y contra las reglas de desgravación del Anexo 3.3 del CAFTA-DR
+y los tramos del impuesto específico sobre bebidas alcohólicas (Ley 7972).
 
 Ejecutar con:  python validacion.py
 """
+import bccr
+from catalogo import tramo_alcohol
 from motor import calcular, desgravacion_cafta
 
 WHISKY_SECCION_M = {
@@ -28,6 +31,18 @@ pruebas = [
     ("CAFTA-DR categoría C, año 5 (2010), base 15 %", desgravacion_cafta("C", 15, 2010)["tasa"], 7.5),
     ("CAFTA-DR categoría E, año 8 (2013), base 15 %", desgravacion_cafta("E", 15, 2013)["tasa"], 12.5),
     ("CAFTA-DR categoría A en 2026", desgravacion_cafta("A", 15, 2026)["tasa"], 0.0),
+    # Tramos de la resolución MH-DGH-RES-0060-2026 (vigente desde el 1/11/2026), incluidos los límites.
+    ("Específico: cerveza 4,5 % vol.", tramo_alcohol(4.5)[0], 3.67),
+    ("Específico: vino 15 % vol. (límite del primer tramo)", tramo_alcohol(15)[0], 3.67),
+    ("Específico: licor 15,5 % vol.", tramo_alcohol(15.5)[0], 4.37),
+    ("Específico: licor 30 % vol. (límite del segundo tramo)", tramo_alcohol(30)[0], 4.37),
+    ("Específico: whisky 40 % vol.", tramo_alcohol(40)[0], 5.13),
+    # Lectura de una respuesta de la API SDDE del BCCR (sin conexión): toma el valor y omite los vacíos.
+    ("BCCR: lectura de la respuesta del indicador 318",
+     max(bccr.interpretar({"estado": True, "datos": [{"series": [
+         {"fecha": "2026-11-26T00:00:00", "valorDatoPorPeriodo": 503.41},
+         {"fecha": "2026-11-27T00:00:00", "valorDatoPorPeriodo": 504.12},
+         {"fecha": "2026-11-28T00:00:00", "valorDatoPorPeriodo": None}]}]}))[1], 504.12),
 ]
 
 if __name__ == "__main__":
