@@ -77,20 +77,23 @@ def selector_apertura(codigo10, clave, actual=None):
     aviso_tica = "Confírmelo en el TICA: en «Desde Partida» escriba los primeros 6 dígitos y revise las líneas de 12 dígitos."
     if inec:
         OTRO = "Otro código (escribir)"
-        opciones = inec + [OTRO]
-        defecto = actual if actual in inec else (inec[0] if len(inec) == 1 else inec[-1])
+        textos = dict(inec)
+        opciones = [c for c, _ in inec] + [OTRO]
+        codigos = opciones[:-1]
+        defecto = actual if actual in codigos else codigos[-1]
         elegido = st.selectbox("Inciso nacional de 12 dígitos", opciones, index=opciones.index(defecto),
-                               format_func=lambda o: o if o == OTRO else arancel.formato_codigo(base + o),
+                               format_func=lambda o: o if o == OTRO else (
+                                   arancel.formato_codigo(base + o) + (f" · {textos[o]}" if textos.get(o) else "")),
                                key=clave)
         if elegido == OTRO:
             dig = st.text_input("Últimos 2 dígitos", value=actual or "", max_chars=2, key=f"{clave}.otro")
             dig = "".join(ch for ch in dig if ch.isdigit()).zfill(2)[:2]
         else:
             dig = elegido
-        texto = ("La línea no tiene apertura nacional" if inec == ["00"] else
-                 f"{len(inec)} incisos de 12 dígitos para esta línea")
-        st.caption(f"{texto} según el catálogo de incisos del INEC (versión de 2018, sin descripciones; puede haber "
-                   f"aperturas nuevas o eliminadas). {aviso_tica}")
+        texto = ("La línea no tiene apertura nacional" if codigos == ["00"] else
+                 f"{len(codigos)} incisos de 12 dígitos para esta línea")
+        st.caption(f"{texto} según el catálogo de incisos del INEC (2018), con descripciones del Manual CUCI "
+                   f"Rev. 4 para Costa Rica (SA 2012). Puede haber aperturas nuevas o eliminadas. {aviso_tica}")
         return arancel.formato_codigo(base + dig)
 
     dig = st.text_input("Últimos 2 dígitos del inciso nacional (TICA)", value=actual or "00", max_chars=2, key=clave,
@@ -544,12 +547,13 @@ with tabs[0]:
                     f"{arancel.formato_codigo(f['codigo'] + c)} · {d}" for c, d in ap["opciones"]))
             else:
                 inec = arancel.aperturas_inec(f["codigo"])
-                if inec and inec != ["00"]:
-                    st.markdown("**Incisos nacionales de 12 dígitos (catálogo del INEC, 2018):** " + ", ".join(
-                        arancel.formato_codigo(f["codigo"] + c) for c in inec))
-                    st.caption("El catálogo del INEC no trae descripciones: consulte en el TICA cuál corresponde a la "
-                               "mercancía.")
-                elif inec == ["00"]:
+                codigos = [c for c, _ in inec]
+                if inec and codigos != ["00"]:
+                    st.markdown("**Incisos nacionales de 12 dígitos (INEC):**  \n" + "  \n".join(
+                        arancel.formato_codigo(f["codigo"] + c) + (f" · {d}" if d else "") for c, d in inec))
+                    st.caption("Catálogo de incisos del INEC (2018) con descripciones del Manual CUCI Rev. 4 (SA 2012). "
+                               "Confirme en el TICA las aperturas vigentes.")
+                elif codigos == ["00"]:
                     st.caption(f"Según el catálogo del INEC, esta línea no tiene apertura nacional: inciso "
                                f"{arancel.formato_codigo(f['codigo'] + '00')}.")
                 else:

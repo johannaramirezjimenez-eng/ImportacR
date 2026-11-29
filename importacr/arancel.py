@@ -8,7 +8,8 @@ from pathlib import Path
 from catalogo import CAPITULOS, RECOMENDADOS, SINONIMOS
 
 DATA = Path(__file__).parent / "data" / "cafta_cr.json"
-# Catálogo de incisos de 12 dígitos del INEC (SICCE), versión de 2018: solo códigos, sin descripciones.
+# Catálogo de incisos de 12 dígitos del INEC (SICCE, versión de 2018), con las descripciones del Manual CUCI
+# Rev. 4, aperturas para Costa Rica (INEC, SA 2012). Formato: {línea de 10 dígitos: [[apertura, descripción], ...]}.
 INEC = Path(__file__).parent / "data" / "incisos_inec.json"
 
 
@@ -129,9 +130,9 @@ def _inec():
 
 
 def aperturas_inec(codigo):
-    """Dígitos 11 y 12 registrados en el catálogo del INEC (2018) para una línea de 10 dígitos."""
+    """Aperturas (dígitos 11 y 12, descripción) registradas por el INEC para una línea de 10 dígitos."""
     c = "".join(ch for ch in str(codigo) if ch.isdigit())[:10]
-    return list(_inec().get(c, []))
+    return [tuple(x) for x in _inec().get(c, [])]
 
 
 def subpartida(codigo):

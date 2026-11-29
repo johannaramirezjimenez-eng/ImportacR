@@ -285,6 +285,10 @@ FUENTES = [
      "Instituto Nacional de Estadística y Censos. (2018). *Catálogo de incisos arancelarios a 12 dígitos* "
      "[Archivo de datos]. Sistema SICCE.",
      "https://sistemas.inec.cr/SICCE_Hacienda/SICCE_Hacienda/"),
+    ("Descripciones de los incisos de 12 dígitos",
+     "Instituto Nacional de Estadística y Censos. (2015). *Manual de Clasificación Uniforme para el Comercio "
+     "Internacional (CUCI), revisión 4: Aperturas para Costa Rica 2012*. INEC.",
+     None),
     ("Tipo de cambio de referencia",
      "Banco Central de Costa Rica. (s. f.). *Estándar de la API del Sistema de Divulgación de Datos Económicos "
      "(SDDE)* [Documentación técnica].",
