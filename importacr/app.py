@@ -277,7 +277,8 @@ def dialogo_nuevo(inciso_inicial=""):
                 exp["tasas"]["pref"] = d["tasa"]
         aplicar_tc_bccr(exp, date.today())
         exps.append(exp)
-        st.session_state.activo = exp["id"]
+        st.session_state.activo = st.session_state.activo_forzado = exp["id"]
+        st.session_state.pop("buscador_q", None)
         for k in [k for k in st.session_state if str(k).startswith("nuevo_")]:
             del st.session_state[k]
         st.rerun()
@@ -290,8 +291,14 @@ with st.sidebar:
     st.markdown("## ImportaCR")
     st.caption("Sistema de gestión de importaciones · Costa Rica")
     ids = [e["id"] for e in exps]
+    # El selector tiene clave propia: así cada clic cambia el expediente a la primera. Cuando el código cambia el
+    # expediente activo (nuevo o eliminado), lo pide por medio de "activo_forzado" antes de dibujar el selector.
+    if "activo_forzado" in st.session_state:
+        st.session_state.activo_sel = st.session_state.pop("activo_forzado")
+    if st.session_state.get("activo_sel") not in ids:
+        st.session_state.activo_sel = st.session_state.activo if st.session_state.activo in ids else ids[0]
     st.session_state.activo = st.selectbox(
-        "Expediente", ids, index=ids.index(st.session_state.activo),
+        "Expediente", ids, key="activo_sel",
         format_func=lambda i: next(e["nombre"] for e in exps if e["id"] == i))
     if st.button("Nuevo expediente", type="primary", use_container_width=True):
         dialogo_nuevo()
@@ -319,7 +326,7 @@ with st.sidebar:
             st.rerun()
     if not exp["demo"] and st.button("Eliminar expediente", use_container_width=True):
         exps.remove(exp)
-        st.session_state.activo = exps[0]["id"]
+        st.session_state.activo = st.session_state.activo_forzado = exps[0]["id"]
         st.rerun()
     st.divider()
     st.caption("Prototipo desarrollado como propuesta de investigación del curso Procesos de Importaciones, "
@@ -338,11 +345,12 @@ if exp["demo"]:
 st.markdown(f'<div class="cab"><h1>{exp["nombre"]}</h1><p>{exp["descripcion"]}</p>{html_chips}</div>',
             unsafe_allow_html=True)
 
-tabs = st.tabs(["Clasificación", "Liquidación", "Logística", "Permisos", "Riesgos", "Costos",
-                "Colaboración", "Fuentes"])
+(t_buscar, t_clasif, t_liq, t_log, t_perm, t_riesgos, t_costos, t_colab, t_fuentes) = st.tabs(
+    ["Buscador arancelario", "Clasificación", "Liquidación", "Logística", "Permisos", "Riesgos", "Costos",
+     "Colaboración", "Fuentes"])
 
 # ================================================================== 2. Liquidación
-with tabs[1]:
+with t_liq:
     izq, der = st.columns([1, 1.25], gap="large")
     with izq:
         st.subheader("Valor aduanero")
@@ -508,12 +516,81 @@ with tabs[1]:
             st.download_button("Descargar liquidación (CSV)", csv.to_csv(index=False).encode("utf-8-sig"),
                                file_name=f"liquidacion_{exp['nombre'].replace(' ', '_')}.csv", mime="text/csv")
 
-# ================================================================== 1. Clasificación
-with tabs[0]:
+# ================================================================== 1. Clasificación del expediente
+with t_clasif:
+    st.subheader("Clasificación del expediente")
+    fila_exp = arancel.obtener(exp["inciso"])
+    if fila_exp:
+        ap_exp = arancel.apertura(exp["inciso"])
+        inc = next((r for r in arancel.incisos12(fila_exp) if ap_exp and r["codigo12"].endswith(ap_exp)), None)
+        desc12 = inc["desc12"] if inc else fila_exp["descripcion"]
+        fuente_ap = {"TICA": "apertura según el TICA", "INEC": "apertura según el catálogo del INEC (2018)"}.get(
+            inc["fuente_ap"] if inc else None, "apertura no registrada en la app")
+        st.markdown(
+            f'<div class="reco"><div class="t">Inciso arancelario de {exp["nombre"]}</div>'
+            f'<div class="c">{exp["inciso"]}</div><div>{desc12}</div>'
+            f'<div class="m">Línea CAFTA-DR {arancel.formato_codigo(fila_exp["codigo"])}: {fila_exp["descripcion"]} · '
+            f'Capítulo {fila_exp["capitulo"]:02d}, {fila_exp["capitulo_nombre"]} · {fuente_ap}.</div></div>',
+            unsafe_allow_html=True)
+        c1, c2 = st.columns([1.2, 1])
+        with c1:
+            if exp["tratado"] == "CAFTA-DR":
+                d = desgravacion_cafta(fila_exp["categoria"], fila_exp["base"], date.today().year)
+                if d["aplica"]:
+                    kpis([(f"Tasa preferencial CAFTA-DR en {date.today().year}", pct(d["tasa"], 1),
+                           "Anexo 3.3, categoría " + d["categoria"], "")])
+            st.caption(f"Tasa base de la lista CAFTA-DR: {pct(fila_exp['base'], 0)} · categoría {fila_exp['categoria']}. "
+                       "La tasa base es el arancel de nación más favorecida al 1 de enero de 2003, no el DAI actual.")
+            for nivel_nota, nota in arancel.notas_cafta(fila_exp["codigo"], exp["origen"]):
+                (st.warning if nivel_nota == "bloquea" else st.info)(nota)
+        with c2:
+            st.code("".join(ch for ch in exp["inciso"] if ch.isdigit()), language=None)
+            st.link_button("Verificar en el TICA", TICA_URL, use_container_width=True)
+        st.caption("Para cambiar la línea arancelaria, búsquela en la pestaña «Buscador arancelario» y use el botón "
+                   f"«Usar en el expediente «{exp['nombre']}»». Los dígitos 11 y 12 se cambian aquí abajo.")
+    else:
+        st.warning("El expediente no tiene un inciso válido de la lista. Búsquelo en la pestaña «Buscador arancelario» "
+                   "y use el botón «Usar en el expediente».")
+    st.divider()
+    st.subheader("Ficha normativa")
+    if fila_exp:
+        sin_apertura = arancel.apertura(exp["inciso"]) is None
+        with st.expander("Completar el inciso nacional de 12 dígitos" if sin_apertura else
+                         "Cambiar el inciso nacional de 12 dígitos", expanded=sin_apertura):
+            nuevo_inciso = selector_apertura(fila_exp["codigo"], f"{exp['id']}.apertura",
+                                             actual=arancel.apertura(exp["inciso"]))
+            if nuevo_inciso != exp["inciso"] and st.button(f"Usar {nuevo_inciso} en el expediente",
+                                                           key=f"{exp['id']}.apertura_ok"):
+                exp["inciso"] = nuevo_inciso
+                st.rerun()
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown(f"**Mercancía:** {exp['descripcion']}  \n**Inciso:** {exp['inciso']}  \n"
+                    f"**Origen:** {exp['origen']}  \n**Tratado:** {exp['tratado'] or 'Sin tratado comercial'}  \n"
+                    f"**Incoterm:** {exp['incoterm']}")
+    with c2:
+        t = exp["tasas"]
+        vigentes = [("DAI", t["dai"]), ("Selectivo de consumo", t["sc"]), ("Ley 6946", t["l6946"]),
+                    ("INDER", t["inder"]), ("IFAM", t["ifam"]), ("IVA", t["iva"])]
+        st.markdown("**Tarifas aplicadas:** " + ", ".join(f"{n} {pct(v, 2)}" for n, v in vigentes if v) +
+                    (f", específico {colones(t['esp'])} por ml" if exp["alcohol"] else ""))
+        if exp.get("no_aplican"):
+            st.markdown("**Tributos del inciso que no aplican al caso:** " +
+                        "; ".join(f"{n} ({m})" for n, m in exp["no_aplican"]) + ".")
+        st.markdown(f'<span class="chip {nivel}">{texto_estado}</span>', unsafe_allow_html=True)
+    st.markdown("**Obligaciones del importador:** autodeterminación de los tributos, declaración correcta del valor "
+                "aduanero, transmisión del DUA por medio de un agente aduanero y cumplimiento de los requisitos no "
+                "arancelarios antes del levante.")
+
+
+# ================================================================== 0. Buscador arancelario (consulta general)
+with t_buscar:
     st.subheader("Buscador arancelario")
-    st.caption("Busque por palabra, nombre comercial o código. Los resultados provienen de la Lista de Costa Rica del "
-               "CAFTA-DR (Anexo 3.3); las tarifas vigentes se confirman en el arancel integrado del TICA.")
-    consulta = st.text_input("Producto o código", placeholder="Ej.: whisky, maquillaje, 8422, café",
+    st.caption("Consulta general, independiente del expediente abierto. Busque por palabra, nombre comercial o código: "
+               "los resultados provienen de la Lista de Costa Rica del CAFTA-DR (Anexo 3.3) con sus incisos nacionales "
+               "de 12 dígitos, y las tarifas vigentes se confirman en el arancel integrado del TICA. Desde aquí puede "
+               "crear un expediente nuevo o cambiar el inciso del expediente abierto.")
+    consulta = st.text_input("Producto o código", placeholder="Ej.: whisky, maquillaje, 8422, café", key="buscador_q",
                              label_visibility="collapsed")
     filas12, reco, motivo, linea_reco = arancel.buscar12(consulta) if consulta else ([], None, "", None)
     if consulta and not filas12:
@@ -588,44 +665,19 @@ with tabs[0]:
                 st.link_button("Verificar en el TICA", TICA_URL, use_container_width=True)
                 if st.button("Crear expediente con este inciso", type="primary", use_container_width=True):
                     dialogo_nuevo(arancel.formato_codigo(f["codigo12"]))
+                inciso_sel = arancel.formato_codigo(f["codigo12"])
+                if inciso_sel != exp["inciso"] and st.button(f"Usar en el expediente «{exp['nombre']}»",
+                                                             use_container_width=True, key="buscador_usar"):
+                    exp["inciso"] = inciso_sel
+                    exp["verificacion"]["fecha"] = None   # el inciso cambió: hay que volver a verificar las tarifas
+                    st.session_state.pop(f"{exp['id']}.apertura", None)
+                    st.rerun()
             st.caption("La recomendación orienta la búsqueda; la clasificación definitiva se determina con las Reglas "
                        "Generales de Interpretación del Sistema Armonizado y la confirma el agente aduanero. La tasa base "
                        "corresponde al arancel de nación más favorecida vigente al 1 de enero de 2003, no al DAI actual.")
 
-    st.divider()
-    st.subheader("Ficha normativa del expediente")
-    fila_exp = arancel.obtener(exp["inciso"])
-    if fila_exp:
-        sin_apertura = arancel.apertura(exp["inciso"]) is None
-        with st.expander("Completar el inciso nacional de 12 dígitos" if sin_apertura else
-                         "Cambiar el inciso nacional de 12 dígitos", expanded=sin_apertura):
-            nuevo_inciso = selector_apertura(fila_exp["codigo"], f"{exp['id']}.apertura",
-                                             actual=arancel.apertura(exp["inciso"]))
-            if nuevo_inciso != exp["inciso"] and st.button(f"Usar {nuevo_inciso} en el expediente",
-                                                           key=f"{exp['id']}.apertura_ok"):
-                exp["inciso"] = nuevo_inciso
-                st.rerun()
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown(f"**Mercancía:** {exp['descripcion']}  \n**Inciso:** {exp['inciso']}  \n"
-                    f"**Origen:** {exp['origen']}  \n**Tratado:** {exp['tratado'] or 'Sin tratado comercial'}  \n"
-                    f"**Incoterm:** {exp['incoterm']}")
-    with c2:
-        t = exp["tasas"]
-        vigentes = [("DAI", t["dai"]), ("Selectivo de consumo", t["sc"]), ("Ley 6946", t["l6946"]),
-                    ("INDER", t["inder"]), ("IFAM", t["ifam"]), ("IVA", t["iva"])]
-        st.markdown("**Tarifas aplicadas:** " + ", ".join(f"{n} {pct(v, 2)}" for n, v in vigentes if v) +
-                    (f", específico {colones(t['esp'])} por ml" if exp["alcohol"] else ""))
-        if exp.get("no_aplican"):
-            st.markdown("**Tributos del inciso que no aplican al caso:** " +
-                        "; ".join(f"{n} ({m})" for n, m in exp["no_aplican"]) + ".")
-        st.markdown(f'<span class="chip {nivel}">{texto_estado}</span>', unsafe_allow_html=True)
-    st.markdown("**Obligaciones del importador:** autodeterminación de los tributos, declaración correcta del valor "
-                "aduanero, transmisión del DUA por medio de un agente aduanero y cumplimiento de los requisitos no "
-                "arancelarios antes del levante.")
-
 # ================================================================== 3. Logística
-with tabs[2]:
+with t_log:
     etapas = exp.get("etapas", ETAPAS)
     opt = exp.get("dias_opt")
     total_dias = sum(exp["dias"])
@@ -678,7 +730,7 @@ with tabs[2]:
                 "producción evita que el permiso detenga la mercancía en el depósito fiscal.")
 
 # ================================================================== 4. Permisos
-with tabs[3]:
+with t_perm:
     items = documentos_de(exp)
     # Las casillas guardan su estado en la sesión; se lee antes de contar para que el avance esté al día.
     for k, *_ in items:
@@ -703,7 +755,7 @@ with tabs[3]:
                "ante la institución rectora, en la mayoría de los casos por medio de la VUCE.")
 
 # ================================================================== 5. Riesgos
-with tabs[4]:
+with t_riesgos:
     st.subheader("Riesgos y mitigación")
     c1, c2 = st.columns([1, 1.2], gap="large")
     with c1:
@@ -735,7 +787,7 @@ with tabs[4]:
         st.caption("Nivel = probabilidad × impacto, en escala de 1 a 9.")
 
 # ================================================================== 6. Costo
-with tabs[5]:
+with t_costos:
     st.subheader("Costo puesto en bodega y rentabilidad")
     c1, c2 = st.columns([1, 1.2], gap="large")
     with c1:
@@ -767,7 +819,7 @@ with tabs[5]:
             st.info("Complete la liquidación para calcular el costo.")
 
 # ================================================================== 7. Expediente compartido
-with tabs[6]:
+with t_colab:
     st.subheader("Un expediente, todos los actores")
     st.caption("Propuesta de operación: importador, proveedor, transportista y agente aduanero trabajan sobre el mismo "
                "expediente, con los datos ingresados una sola vez.")
@@ -789,7 +841,7 @@ with tabs[6]:
         ("Desgravación arancelaria", "CAFTA-DR (Lista de Costa Rica)", "Todos los tratados vigentes")])
 
 # ================================================================== 8. Fuentes
-with tabs[7]:
+with t_fuentes:
     st.subheader("Fuentes y normativa")
     for tema, ref, url in FUENTES:
         st.markdown(f"**{tema}**  \n{ref}" + (f" [{url}]({url})" if url else ""))
