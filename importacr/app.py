@@ -470,11 +470,13 @@ with tabs[0]:
             st.info("La búsqueda corresponde a varias líneas posibles. Revise las descripciones y las características "
                     "del producto (material, uso, presentación) para elegir la correcta.")
 
-        otros = [f for f in resultados if f is not recomendado]
+        # La recomendada va primero en la tabla, para poder elegirla o volver a ella después de ver otras.
+        otros = list(resultados)
         sel_fila = None
         if otros:
-            st.markdown("**Otras opciones**" if recomendado else "**Opciones encontradas**")
-            df = pd.DataFrame([{"Código SAC": arancel.formato_codigo(f["codigo"]), "Descripción": f["descripcion"],
+            st.markdown("**Opciones para elegir**" if recomendado else "**Opciones encontradas**")
+            df = pd.DataFrame([{"": "★" if f is recomendado else "",
+                                "Código SAC": arancel.formato_codigo(f["codigo"]), "Descripción": f["descripcion"],
                                 "Capítulo": f'{f["capitulo"]:02d} · {f["capitulo_nombre"]}',
                                 "Tasa base (%)": f["base"], "Categoría CAFTA-DR": f["categoria"]} for f in otros])
             sel = st.dataframe(df, hide_index=True, use_container_width=True, on_select="rerun",
@@ -482,7 +484,8 @@ with tabs[0]:
             filas_sel = sel.selection.rows if sel and sel.selection else []
             if filas_sel:
                 sel_fila = otros[filas_sel[0]]
-            st.caption("Seleccione una fila para ver su detalle." if recomendado else
+            st.caption("★ Clasificación recomendada. Seleccione una fila para ver su detalle y crear el expediente con "
+                       "ese código; si no selecciona ninguna, se muestra la recomendada." if recomendado else
                        f"{len(otros)} resultados. Seleccione una fila para ver su detalle.")
 
         f = sel_fila or recomendado
