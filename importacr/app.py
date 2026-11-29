@@ -206,31 +206,45 @@ def dialogo_nuevo(inciso_inicial=""):
     st.caption("Todo el expediente parte del inciso: de él dependen las tarifas, los permisos y el trato preferencial.")
     consulta = st.text_input("Buscar la mercancía por nombre o código", value=inciso_inicial, key="nuevo_q",
                              placeholder="Ej.: whisky, sérum, envasadora, 3304")
-    resultados, recomendado, motivo = arancel.buscar(consulta) if consulta.strip() else ([], None, "")
-    fila = None
-    if resultados:
-        opciones = resultados[:40]
-
-        def etiqueta(f):
-            texto = f"{arancel.formato_codigo(f['codigo'])} · {f['descripcion']}"
-            if f["descripcion"].lower().startswith(("otros", "otras", "los demás", "las demás")):
-                texto += f" ({f['capitulo_nombre'].lower()})"
-            return ("★ " if f is recomendado else "") + texto
-
-        i = st.selectbox("Inciso arancelario", range(len(opciones)), format_func=lambda n: etiqueta(opciones[n]),
-                         key=f"nuevo_sel.{consulta}")
-        fila = opciones[i]
-        hermanas = [h for h in arancel.subpartida(fila["codigo"]) if h["codigo"] != fila["codigo"]]
-        detalle = [f"Capítulo {fila['capitulo']:02d}, {fila['capitulo_nombre']}."]
-        if fila is recomendado and motivo:
+    filas12, reco, motivo, linea_reco = arancel.buscar12(consulta) if consulta.strip() else ([], None, "", None)
+    fila, inciso12 = None, None
+    if filas12:
+        def etiqueta(n):
+            r = filas12[n]
+            pre = "★ " if r is reco else ("☆ " if reco is None and linea_reco and r["codigo"] == linea_reco["codigo"] else "")
+            texto = r["desc12"]
+            genericas = ("otros", "otras", "los demás", "las demás")
+            if texto.lower().startswith(genericas) and not r["descripcion"].lower().startswith(genericas):
+                linea = r["descripcion"]
+                texto += f" ({linea[:70]}…)" if len(linea) > 70 else f" ({linea})"
+            return f"{pre}{arancel.formato_codigo(r['codigo12'])} · {texto}"
+        i = st.selectbox("Inciso arancelario (12 dígitos)", range(len(filas12)), format_func=etiqueta,
+                         index=filas12.index(reco) if reco in filas12 else None, key=f"nuevo_sel.{consulta}",
+                         placeholder="Elija el inciso que corresponde a la mercancía")
+        if i is not None:
+            fila = filas12[i]
+            inciso12 = arancel.formato_codigo(fila["codigo12"])
+    if fila is not None and "fuente_ap" in fila:
+        detalle = [f"Línea CAFTA-DR {arancel.formato_codigo(fila['codigo'])}: {fila['descripcion']}. "
+                   f"Capítulo {fila['capitulo']:02d}, {fila['capitulo_nombre']}."]
+        if fila is reco and motivo:
             detalle.insert(0, f"★ Recomendado: {motivo}")
-        if hermanas:
-            detalle.append("Misma subpartida: " + " · ".join(
-                f"{arancel.formato_codigo(h['codigo'])} {h['descripcion']}" for h in hermanas[:3]) + ".")
+        detalle.append({"TICA": "Apertura según el TICA.", "INEC": "Apertura según el catálogo del INEC (2018): "
+                        "confírmela en el TICA.", None: "Línea sin apertura registrada en la app: confirme los dígitos "
+                        "11 y 12 en el TICA."}[fila["fuente_ap"]])
         st.caption(" ".join(detalle))
-        inciso12 = selector_apertura(fila["codigo"], f"nuevo_ap.{fila['codigo']}")
-    elif consulta.strip():
+    elif consulta.strip() and not filas12:
         st.warning("No se encontraron líneas en la lista. Pruebe con otra palabra o con los primeros dígitos del código.")
+    with st.expander("¿El inciso no aparece en la lista? Escríbalo"):
+        manual = st.text_input("Inciso de 12 dígitos según el TICA", key="nuevo_manual", placeholder="3304.99.00.00.90")
+        dig = "".join(ch for ch in manual if ch.isdigit())
+        if dig:
+            linea = arancel.obtener(dig[:10]) if len(dig) == 12 else None
+            if linea:
+                fila, inciso12 = {**linea, "codigo12": dig}, arancel.formato_codigo(dig)
+                st.caption(f"Se usará {inciso12} (línea {arancel.formato_codigo(dig[:10])}: {linea['descripcion']}).")
+            else:
+                st.warning("Escriba los 12 dígitos de un inciso cuya línea de 10 dígitos exista en la lista del CAFTA-DR.")
 
     st.markdown("**2. Datos del expediente**")
     c1, c2 = st.columns(2)
@@ -501,63 +515,59 @@ with tabs[0]:
                "CAFTA-DR (Anexo 3.3); las tarifas vigentes se confirman en el arancel integrado del TICA.")
     consulta = st.text_input("Producto o código", placeholder="Ej.: whisky, maquillaje, 8422, café",
                              label_visibility="collapsed")
-    resultados, recomendado, motivo = arancel.buscar(consulta) if consulta else ([], None, "")
-    if consulta and not resultados:
+    filas12, reco, motivo, linea_reco = arancel.buscar12(consulta) if consulta else ([], None, "", None)
+    if consulta and not filas12:
         st.warning("No se encontraron líneas. Pruebe con otra palabra, con el singular o con los primeros dígitos "
                    "del código; también puede buscar por descripción en el arancel integrado del TICA.")
-    if resultados:
-        if recomendado:
-            hermanas = [h for h in arancel.subpartida(recomendado["codigo"]) if h["codigo"] != recomendado["codigo"]]
-            contexto = ("<br>Misma subpartida: " + " · ".join(
-                f'{arancel.formato_codigo(h["codigo"])} {h["descripcion"]}' for h in hermanas[:3])) if hermanas else ""
+    if filas12:
+        if reco:
             st.markdown(
                 f'<div class="reco"><div class="t">Clasificación recomendada</div>'
-                f'<div class="c">{arancel.formato_codigo(recomendado["codigo"])}</div>'
-                f'<div>{recomendado["descripcion"]} · Capítulo {recomendado["capitulo"]:02d}, {recomendado["capitulo_nombre"]}</div>'
-                f'<div class="m">{motivo}{contexto}</div></div>', unsafe_allow_html=True)
+                f'<div class="c">{arancel.formato_codigo(reco["codigo12"])}</div>'
+                f'<div>{reco["desc12"]} · Línea {arancel.formato_codigo(reco["codigo"])}: {reco["descripcion"]} · '
+                f'Capítulo {reco["capitulo"]:02d}, {reco["capitulo_nombre"]}</div>'
+                f'<div class="m">{motivo}</div></div>', unsafe_allow_html=True)
+        elif linea_reco:
+            st.markdown(
+                f'<div class="reco"><div class="t">Línea recomendada</div>'
+                f'<div class="c">{arancel.formato_codigo(linea_reco["codigo"])}</div>'
+                f'<div>{linea_reco["descripcion"]} · Capítulo {linea_reco["capitulo"]:02d}, '
+                f'{linea_reco["capitulo_nombre"]}</div>'
+                f'<div class="m">{motivo} La línea tiene varios incisos de 12 dígitos: elija en la tabla el que '
+                f'corresponde a la mercancía (marcados con ★).</div></div>', unsafe_allow_html=True)
         else:
             st.info("La búsqueda corresponde a varias líneas posibles. Revise las descripciones y las características "
                     "del producto (material, uso, presentación) para elegir la correcta.")
 
-        # La recomendada va primero en la tabla, para poder elegirla o volver a ella después de ver otras.
-        otros = list(resultados)
-        sel_fila = None
-        if otros:
-            st.markdown("**Opciones para elegir**" if recomendado else "**Opciones encontradas**")
-            df = pd.DataFrame([{"": "★" if f is recomendado else "",
-                                "Código SAC": arancel.formato_codigo(f["codigo"]), "Descripción": f["descripcion"],
-                                "Capítulo": f'{f["capitulo"]:02d} · {f["capitulo_nombre"]}',
-                                "Tasa base (%)": f["base"], "Categoría CAFTA-DR": f["categoria"]} for f in otros])
-            sel = st.dataframe(df, hide_index=True, use_container_width=True, on_select="rerun",
-                               selection_mode="single-row", height=min(380, 38 + 35 * len(df)))
-            filas_sel = sel.selection.rows if sel and sel.selection else []
-            if filas_sel:
-                sel_fila = otros[filas_sel[0]]
-            st.caption("★ Clasificación recomendada. Seleccione una fila para ver su detalle y crear el expediente con "
-                       "ese código; si no selecciona ninguna, se muestra la recomendada." if recomendado else
-                       f"{len(otros)} resultados. Seleccione una fila para ver su detalle.")
+        def marca(r):
+            if r is reco:
+                return "★"
+            return "☆" if reco is None and linea_reco and r["codigo"] == linea_reco["codigo"] else ""
 
-        f = sel_fila or recomendado
+        fuente_txt = {"TICA": "TICA", "INEC": "INEC (2018)", None: "Sin apertura registrada"}
+        st.markdown("**Incisos para elegir**")
+        df = pd.DataFrame([{"": marca(r), "Inciso (12 dígitos)": arancel.formato_codigo(r["codigo12"]),
+                            "Descripción del inciso": r["desc12"], "Línea CAFTA-DR": r["descripcion"],
+                            "Capítulo": f'{r["capitulo"]:02d} · {r["capitulo_nombre"]}',
+                            "Tasa base (%)": r["base"], "Categoría": r["categoria"],
+                            "Apertura": fuente_txt[r["fuente_ap"]]} for r in filas12])
+        sel = st.dataframe(df, hide_index=True, use_container_width=True, on_select="rerun",
+                           selection_mode="single-row", height=min(420, 38 + 35 * len(df)),
+                           key=f"tabla12.{consulta}")
+        filas_sel = sel.selection.rows if sel and sel.selection else []
+        st.caption(f"{len(filas12)} incisos, incluido el resto de la partida para dejar las opciones abiertas. "
+                   "Seleccione una fila para ver su detalle y crear el expediente con ese inciso. Los dígitos 11 y 12 "
+                   "vienen del TICA cuando están registrados; si no, del catálogo del INEC (2018): confírmelos en el TICA.")
+
+        f = filas12[filas_sel[0]] if filas_sel else (reco or (next((r for r in filas12 if linea_reco and
+                                                                     r["codigo"] == linea_reco["codigo"]), None)))
         if f:
-            st.markdown(f"#### Detalle de {arancel.formato_codigo(f['codigo'])}")
-            st.write(f["descripcion"])
-            ap = APERTURAS.get(f["codigo"])
-            if ap:
-                st.markdown("**Incisos nacionales de 12 dígitos (TICA):**  \n" + "  \n".join(
-                    f"{arancel.formato_codigo(f['codigo'] + c)} · {d}" for c, d in ap["opciones"]))
-            else:
-                inec = arancel.aperturas_inec(f["codigo"])
-                codigos = [c for c, _ in inec]
-                if inec and codigos != ["00"]:
-                    st.markdown("**Incisos nacionales de 12 dígitos (INEC):**  \n" + "  \n".join(
-                        arancel.formato_codigo(f["codigo"] + c) + (f" · {d}" if d else "") for c, d in inec))
-                    st.caption("Catálogo de incisos del INEC (2018) con descripciones del Manual CUCI Rev. 4 (SA 2012). "
-                               "Confirme en el TICA las aperturas vigentes.")
-                elif codigos == ["00"]:
-                    st.caption(f"Según el catálogo del INEC, esta línea no tiene apertura nacional: inciso "
-                               f"{arancel.formato_codigo(f['codigo'] + '00')}.")
-                else:
-                    st.caption("Esta línea no está en el catálogo de incisos del INEC; consulte los 12 dígitos en el TICA.")
+            st.markdown(f"#### Detalle de {arancel.formato_codigo(f['codigo12'])}")
+            st.write(f"{f['desc12']}  \nLínea de la lista CAFTA-DR {arancel.formato_codigo(f['codigo'])}: "
+                     f"{f['descripcion']}")
+            if f["fuente_ap"] is None:
+                st.caption("Esta línea no tiene aperturas registradas en la app: los dígitos 11 y 12 quedan en 00. "
+                           "Confírmelos en el TICA; se pueden cambiar después en la ficha normativa.")
             c1, c2 = st.columns([1.2, 1])
             with c1:
                 anio = st.number_input("Año de importación", min_value=2006, max_value=2040,
@@ -574,10 +584,10 @@ with tabs[0]:
                 for nivel_nota, nota in arancel.notas_cafta(f["codigo"], exp["origen"]):
                     (st.warning if nivel_nota == "bloquea" else st.info)(nota)
             with c2:
-                st.code(f["codigo"], language=None)
+                st.code(f["codigo12"], language=None)
                 st.link_button("Verificar en el TICA", TICA_URL, use_container_width=True)
-                if st.button("Crear expediente con este código", type="primary", use_container_width=True):
-                    dialogo_nuevo(arancel.formato_codigo(f["codigo"]))
+                if st.button("Crear expediente con este inciso", type="primary", use_container_width=True):
+                    dialogo_nuevo(arancel.formato_codigo(f["codigo12"]))
             st.caption("La recomendación orienta la búsqueda; la clasificación definitiva se determina con las Reglas "
                        "Generales de Interpretación del Sistema Armonizado y la confirma el agente aduanero. La tasa base "
                        "corresponde al arancel de nación más favorecida vigente al 1 de enero de 2003, no al DAI actual.")

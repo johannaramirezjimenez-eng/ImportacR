@@ -5,7 +5,7 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-from catalogo import CAPITULOS, RECOMENDADOS, SINONIMOS
+from catalogo import APERTURA_RECOMENDADA, APERTURAS, CAPITULOS, RECOMENDADOS, SINONIMOS
 
 DATA = Path(__file__).parent / "data" / "cafta_cr.json"
 # Catálogo de incisos de 12 dígitos del INEC (SICCE, versión de 2018), con las descripciones del Manual CUCI
@@ -79,6 +79,7 @@ def buscar(consulta, limite=60):
     filas = lista()
     digitos = "".join(ch for ch in q if ch.isdigit())
     if digitos and len(digitos) >= 2 and not any(ch.isalpha() for ch in q):
+        digitos = digitos[:10]   # un inciso de 12 dígitos se busca por su línea de 10
         res = [f for f in filas if f["codigo"].startswith(digitos)][:limite]
         exacta = next((f for f in res if f["codigo"] == digitos[:10]), None)
         if exacta:
@@ -105,7 +106,11 @@ def buscar(consulta, limite=60):
     por_texto.sort(key=lambda f: -_puntaje(f, palabras, q))
 
     por_sinonimo.sort(key=lambda f: -_puntaje(f, palabras, q))
-    resultados = (por_sinonimo + por_texto)[:limite]
+    # Opciones abiertas: además de la línea del nombre comercial, el resto de la misma partida (4 dígitos).
+    partidas = {p[:4] for p in prefijos}
+    vistos |= {f["codigo"] for f in por_texto}
+    misma_partida = [f for f in filas if f["codigo"][:4] in partidas and f["codigo"] not in vistos]
+    resultados = (por_sinonimo + por_texto + misma_partida)[:limite]
     if recomendado:
         top = next((f for f in resultados if f["codigo"] == recomendado), None)
         if top:
@@ -133,6 +138,53 @@ def aperturas_inec(codigo):
     """Aperturas (dígitos 11 y 12, descripción) registradas por el INEC para una línea de 10 dígitos."""
     c = "".join(ch for ch in str(codigo) if ch.isdigit())[:10]
     return [tuple(x) for x in _inec().get(c, [])]
+
+
+def incisos12(fila):
+    """Incisos nacionales de 12 dígitos de una línea de 10, con su descripción y la fuente de la apertura.
+    Prioridad: aperturas consultadas en el TICA → catálogo del INEC → línea sin apertura registrada (00)."""
+    tica = APERTURAS.get(fila["codigo"])
+    if tica:
+        pares, fuente = tica["opciones"], "TICA"
+    else:
+        pares, fuente = aperturas_inec(fila["codigo"]), "INEC"
+    if not pares:
+        return [{**fila, "codigo12": fila["codigo"] + "00", "desc12": fila["descripcion"], "fuente_ap": None}]
+    return [{**fila, "codigo12": fila["codigo"] + c, "desc12": (d or fila["descripcion"]).rstrip("."),
+             "fuente_ap": fuente} for c, d in pares]
+
+
+def apertura_recomendada(consulta):
+    """(apertura, motivo) recomendada para el término buscado, o (None, "")."""
+    q = normalizar(consulta)
+    for termino in sorted(APERTURA_RECOMENDADA, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(termino)}(es|s)?\b", q):
+            return APERTURA_RECOMENDADA[termino]
+    return None, ""
+
+
+def buscar12(consulta, limite=120):
+    """Búsqueda al nivel de inciso de 12 dígitos.
+    Devuelve (incisos ordenados, inciso recomendado o None, motivo, línea recomendada o None)."""
+    resultados, recomendado, motivo = buscar(consulta)
+    digitos = "".join(ch for ch in normalizar(consulta) if ch.isdigit())
+    filas = []
+    for f in resultados:
+        filas += incisos12(f)
+    reco = None
+    if recomendado:
+        hijos = [r for r in filas if r["codigo"] == recomendado["codigo"]]
+        ap, motivo_ap = apertura_recomendada(consulta)
+        if len(digitos) >= 12 and not any(ch.isalpha() for ch in normalizar(consulta)):
+            ap, motivo_ap = digitos[10:12], ""
+        reco = next((r for r in hijos if r["codigo12"].endswith(ap)), None) if ap else None
+        if reco is None and len(hijos) == 1:
+            reco = hijos[0]
+        if reco is not None and motivo_ap:
+            motivo = f"{motivo} Inciso de 12 dígitos: {motivo_ap.rstrip('.')}."
+        # La línea recomendada va primero y, dentro de ella, el inciso recomendado.
+        filas.sort(key=lambda r: (r["codigo"] != recomendado["codigo"], r is not reco))
+    return filas[:limite], reco, motivo, recomendado
 
 
 def subpartida(codigo):

@@ -230,6 +230,24 @@ SINONIMOS = {
     "zapatos de cuero": ["6403"], "harina": ["1101"], "bolsas plasticas": ["3923"],
 }
 
+# Apertura nacional (dígitos 11 y 12) más probable para términos comunes, cuando la línea tiene varias.
+# Las bebidas se abren por graduación: se recomienda el tramo de la graduación habitual del producto.
+APERTURA_RECOMENDADA = {
+    "whisky": ("30", "graduación habitual de 40 % a 46 % vol."),
+    "ron": ("23", "graduación habitual de 35 % a 40 % vol., en envases para la venta al por menor"),
+    "vodka": ("30", "graduación habitual de 37,5 % a 40 % vol."),
+    "ginebra": ("30", "graduación habitual de 37,5 % a 47 % vol."),
+    "brandy": ("30", "graduación habitual de 35 % a 40 % vol."), "cognac": ("30", "graduación habitual de 40 % vol."),
+    "conac": ("30", "graduación habitual de 40 % vol."), "pisco": ("30", "graduación habitual de 38 % a 43 % vol."),
+    "tequila": ("93", "graduación habitual de 35 % a 40 % vol."), "mezcal": ("93", "graduación habitual de 35 % a 55 % vol."),
+    "vino": ("11", "vino de mesa, hasta 15 % vol."),
+    "vino espumoso": ("10", "hasta 15 % vol."), "champan": ("10", "hasta 15 % vol."),
+    "champagne": ("10", "hasta 15 % vol."), "prosecco": ("10", "hasta 15 % vol."), "cava": ("10", "hasta 15 % vol."),
+    "serum": ("90", "no es repelente, talco ni protector solar"),
+    "crema facial": ("90", "no es repelente, talco ni protector solar"),
+    "protector solar": ("30", "apertura de protectores solares del TICA"),
+}
+
 # Línea más probable para términos comunes: (código SAC, motivo). Se usa como recomendación principal.
 RECOMENDADOS = {
     "whisky": ("2208309000", "Whisky de hasta 60 % vol., que es la graduación habitual de los whiskies comerciales (40 % a 46 %)."),
