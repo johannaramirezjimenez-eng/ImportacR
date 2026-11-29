@@ -4,6 +4,18 @@ from datetime import date
 
 TICA_URL = "https://ticaconsultas.hacienda.go.cr/tica/hdbaranc.aspx"
 
+# Aperturas nacionales (dígitos 11 y 12 del inciso) consultadas en el arancel integrado del TICA.
+# La Lista del CAFTA-DR llega a 10 dígitos; Costa Rica abre algunas líneas en incisos de 12 dígitos.
+# Solo se registran listas completas vistas en el TICA; para las demás líneas se escribe la apertura a mano.
+APERTURAS = {
+    "3304990000": {"fecha": "29/11/2026", "opciones": [
+        ("10", "Repelentes contra mosquitos de uso corporal"),
+        ("20", "Talco"),
+        ("30", "Protectores solares que no contengan componentes químicos tóxicos para los arrecifes coralinos"),
+        ("90", "Las demás"),
+    ]},
+}
+
 # Impuesto específico sobre las bebidas alcohólicas (Ley 7972, art. 1, reformado por la Ley 8399).
 # Se cobra por mililitro de alcohol absoluto según el tramo de grado alcohólico, y la Dirección General
 # de Hacienda lo actualiza de oficio cada trimestre según la variación del IPC (Ley 7972, art. 6).
@@ -269,6 +281,10 @@ FUENTES = [
      "Dirección General de Hacienda. (2026). *Resolución MH-DGH-RES-0060-2026: actualización de los montos del "
      "impuesto específico por cada mililitro de alcohol absoluto*. Ministerio de Hacienda.",
      None),
+    ("Incisos arancelarios de 12 dígitos",
+     "Instituto Nacional de Estadística y Censos. (2018). *Catálogo de incisos arancelarios a 12 dígitos* "
+     "[Archivo de datos]. Sistema SICCE.",
+     "https://sistemas.inec.cr/SICCE_Hacienda/SICCE_Hacienda/"),
     ("Tipo de cambio de referencia",
      "Banco Central de Costa Rica. (s. f.). *Estándar de la API del Sistema de Divulgación de Datos Económicos "
      "(SDDE)* [Documentación técnica].",

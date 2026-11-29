@@ -8,6 +8,8 @@ from pathlib import Path
 from catalogo import CAPITULOS, RECOMENDADOS, SINONIMOS
 
 DATA = Path(__file__).parent / "data" / "cafta_cr.json"
+# Catálogo de incisos de 12 dígitos del INEC (SICCE), versión de 2018: solo códigos, sin descripciones.
+INEC = Path(__file__).parent / "data" / "incisos_inec.json"
 
 
 def normalizar(texto):
@@ -16,8 +18,17 @@ def normalizar(texto):
 
 
 def formato_codigo(c):
+    """Formato del código: 10 dígitos de la lista (2208.30.90.00) o 12 del inciso nacional (2208.30.90.00.30)."""
     c = "".join(ch for ch in str(c) if ch.isdigit())
+    if len(c) >= 12:
+        return f"{c[0:4]}.{c[4:6]}.{c[6:8]}.{c[8:10]}.{c[10:12]}"
     return f"{c[0:4]}.{c[4:6]}.{c[6:8]}.{c[8:10]}" if len(c) >= 10 else c
+
+
+def apertura(inciso):
+    """Últimos dos dígitos (apertura nacional) de un inciso de 12 dígitos, o None si solo tiene 10."""
+    c = "".join(ch for ch in str(inciso) if ch.isdigit())
+    return c[10:12] if len(c) >= 12 else None
 
 
 @lru_cache(maxsize=1)
@@ -107,6 +118,20 @@ def buscar(consulta, limite=60):
         if len(candidatos) == 1 or (puntajes[0] > puntajes[1] and puntajes[0] >= 10):
             return resultados, candidatos[0], "Es la descripción que mejor coincide con las palabras buscadas."
     return resultados, None, ""
+
+
+@lru_cache(maxsize=1)
+def _inec():
+    try:
+        return json.load(open(INEC, encoding="utf-8"))
+    except OSError:
+        return {}
+
+
+def aperturas_inec(codigo):
+    """Dígitos 11 y 12 registrados en el catálogo del INEC (2018) para una línea de 10 dígitos."""
+    c = "".join(ch for ch in str(codigo) if ch.isdigit())[:10]
+    return list(_inec().get(c, []))
 
 
 def subpartida(codigo):

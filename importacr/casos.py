@@ -62,7 +62,7 @@ def demostraciones():
         _base(
             demo=True, nombre="Sérum facial coreano", tipo="Cosmético o producto de higiene",
             descripcion="Sérum facial hidratante de 50 ml, 2 000 unidades",
-            inciso="3304.99.00.00", origen="Corea del Sur", puerto="Juan Santamaría (aéreo)",
+            inciso="3304.99.00.00.90", origen="Corea del Sur", puerto="Juan Santamaría (aéreo)",
             fob=9000.0, flete=1100.0, seguro=120.0, tc=0.0, kilos=260.0, usa_pref=True,
             tasas={"dai": 14.0, "sc": 0.0, "l6946": 1.0, "inder": 0.0, "ifam": 0.0, "iva": 13.0, "esp": 0.0, "pref": 0.0},
             dias=[4, 10, 4, 1, 1, 4, 1, 1, 1], unidades=2000, honorarios=150000.0,

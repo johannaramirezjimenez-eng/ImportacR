@@ -11,7 +11,7 @@ import streamlit as st
 import arancel
 import bccr
 from casos import demostraciones, documentos_de, nuevo
-from catalogo import (ESPECIFICO_ALCOHOL, tarifa_alcohol_desactualizada, tipo_sugerido, tramo_alcohol, ETAPAS, FUENTES, NORMATIVA, PAISES, PUERTOS, RIESGOS,
+from catalogo import (APERTURAS, ESPECIFICO_ALCOHOL, tarifa_alcohol_desactualizada, tipo_sugerido, tramo_alcohol, ETAPAS, FUENTES, NORMATIVA, PAISES, PUERTOS, RIESGOS,
                       TICA_URL, TIPOS)
 from motor import calcular, colones, costo_bodega, desgravacion_cafta, pct
 
@@ -55,6 +55,51 @@ if "expedientes" not in st.session_state:
     st.session_state.activo = st.session_state.expedientes[0]["id"]
 
 exps = st.session_state.expedientes
+
+
+def selector_apertura(codigo10, clave, actual=None):
+    """Pide los dígitos 11 y 12 (apertura nacional) y devuelve el inciso completo de 12 dígitos.
+    Prioridad: aperturas consultadas en el TICA (con descripción) → catálogo del INEC (2018) → escritura manual."""
+    base = "".join(ch for ch in str(codigo10) if ch.isdigit())[:10]
+    tica = APERTURAS.get(base)
+    if tica:
+        opciones = tica["opciones"]
+        codigos = [o[0] for o in opciones]
+        i = st.selectbox("Inciso nacional de 12 dígitos (TICA)", range(len(opciones)),
+                         index=codigos.index(actual) if actual in codigos else len(opciones) - 1,
+                         format_func=lambda n: f"{arancel.formato_codigo(base + opciones[n][0])} · {opciones[n][1]}",
+                         key=clave)
+        st.caption(f"Aperturas nacionales de esta línea según el arancel integrado del TICA "
+                   f"(consulta del {tica['fecha']}).")
+        return arancel.formato_codigo(base + opciones[i][0])
+
+    inec = arancel.aperturas_inec(base)
+    aviso_tica = "Confírmelo en el TICA: en «Desde Partida» escriba los primeros 6 dígitos y revise las líneas de 12 dígitos."
+    if inec:
+        OTRO = "Otro código (escribir)"
+        opciones = inec + [OTRO]
+        defecto = actual if actual in inec else (inec[0] if len(inec) == 1 else inec[-1])
+        elegido = st.selectbox("Inciso nacional de 12 dígitos", opciones, index=opciones.index(defecto),
+                               format_func=lambda o: o if o == OTRO else arancel.formato_codigo(base + o),
+                               key=clave)
+        if elegido == OTRO:
+            dig = st.text_input("Últimos 2 dígitos", value=actual or "", max_chars=2, key=f"{clave}.otro")
+            dig = "".join(ch for ch in dig if ch.isdigit()).zfill(2)[:2]
+        else:
+            dig = elegido
+        texto = ("La línea no tiene apertura nacional" if inec == ["00"] else
+                 f"{len(inec)} incisos de 12 dígitos para esta línea")
+        st.caption(f"{texto} según el catálogo de incisos del INEC (versión de 2018, sin descripciones; puede haber "
+                   f"aperturas nuevas o eliminadas). {aviso_tica}")
+        return arancel.formato_codigo(base + dig)
+
+    dig = st.text_input("Últimos 2 dígitos del inciso nacional (TICA)", value=actual or "00", max_chars=2, key=clave,
+                        help="Costa Rica abre algunas líneas de 10 dígitos en incisos de 12. Si la línea no tiene "
+                             "apertura, deje 00.")
+    dig = "".join(ch for ch in dig if ch.isdigit()).zfill(2)[:2]
+    st.caption(f"Inciso nacional: {arancel.formato_codigo(base + dig)}. La línea no está en el catálogo del INEC. "
+               f"{aviso_tica}")
+    return arancel.formato_codigo(base + dig)
 
 
 def dolares(x):
@@ -180,6 +225,7 @@ def dialogo_nuevo(inciso_inicial=""):
             detalle.append("Misma subpartida: " + " · ".join(
                 f"{arancel.formato_codigo(h['codigo'])} {h['descripcion']}" for h in hermanas[:3]) + ".")
         st.caption(" ".join(detalle))
+        inciso12 = selector_apertura(fila["codigo"], f"nuevo_ap.{fila['codigo']}")
     elif consulta.strip():
         st.warning("No se encontraron líneas en la lista. Pruebe con otra palabra o con los primeros dígitos del código.")
 
@@ -204,7 +250,7 @@ def dialogo_nuevo(inciso_inicial=""):
         st.caption(TIPOS[tipo]["nota"])
 
     if st.button("Crear expediente", type="primary", disabled=fila is None, use_container_width=True):
-        inciso = arancel.formato_codigo(fila["codigo"])
+        inciso = inciso12
         nombre_auto = consulta.strip().capitalize() if any(ch.isalpha() for ch in consulta) else fila["descripcion"]
         exp = nuevo(nombre.strip() or nombre_auto, tipo, origen, inciso, puerto, unidades)
         if tratado == "CAFTA-DR":
@@ -492,6 +538,22 @@ with tabs[0]:
         if f:
             st.markdown(f"#### Detalle de {arancel.formato_codigo(f['codigo'])}")
             st.write(f["descripcion"])
+            ap = APERTURAS.get(f["codigo"])
+            if ap:
+                st.markdown("**Incisos nacionales de 12 dígitos (TICA):**  \n" + "  \n".join(
+                    f"{arancel.formato_codigo(f['codigo'] + c)} · {d}" for c, d in ap["opciones"]))
+            else:
+                inec = arancel.aperturas_inec(f["codigo"])
+                if inec and inec != ["00"]:
+                    st.markdown("**Incisos nacionales de 12 dígitos (catálogo del INEC, 2018):** " + ", ".join(
+                        arancel.formato_codigo(f["codigo"] + c) for c in inec))
+                    st.caption("El catálogo del INEC no trae descripciones: consulte en el TICA cuál corresponde a la "
+                               "mercancía.")
+                elif inec == ["00"]:
+                    st.caption(f"Según el catálogo del INEC, esta línea no tiene apertura nacional: inciso "
+                               f"{arancel.formato_codigo(f['codigo'] + '00')}.")
+                else:
+                    st.caption("Esta línea no está en el catálogo de incisos del INEC; consulte los 12 dígitos en el TICA.")
             c1, c2 = st.columns([1.2, 1])
             with c1:
                 anio = st.number_input("Año de importación", min_value=2006, max_value=2040,
@@ -518,6 +580,17 @@ with tabs[0]:
 
     st.divider()
     st.subheader("Ficha normativa del expediente")
+    fila_exp = arancel.obtener(exp["inciso"])
+    if fila_exp:
+        sin_apertura = arancel.apertura(exp["inciso"]) is None
+        with st.expander("Completar el inciso nacional de 12 dígitos" if sin_apertura else
+                         "Cambiar el inciso nacional de 12 dígitos", expanded=sin_apertura):
+            nuevo_inciso = selector_apertura(fila_exp["codigo"], f"{exp['id']}.apertura",
+                                             actual=arancel.apertura(exp["inciso"]))
+            if nuevo_inciso != exp["inciso"] and st.button(f"Usar {nuevo_inciso} en el expediente",
+                                                           key=f"{exp['id']}.apertura_ok"):
+                exp["inciso"] = nuevo_inciso
+                st.rerun()
     c1, c2 = st.columns(2)
     with c1:
         st.markdown(f"**Mercancía:** {exp['descripcion']}  \n**Inciso:** {exp['inciso']}  \n"
