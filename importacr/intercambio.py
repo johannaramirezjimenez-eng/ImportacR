@@ -22,6 +22,19 @@ from casos import documentos_de
 
 ROLES = ["Importador", "Proveedor", "Agente aduanero", "Transportista o consolidador"]
 ESTADOS = ["Pendiente", "Solicitado", "Recibido", "Validado"]
+COLOR = {"Pendiente": "🔴", "Solicitado": "🟠", "Recibido": "🔵", "Validado": "🟢"}
+ETIQUETAS = [f"{COLOR[e]} {e}" for e in ESTADOS]
+LEYENDA = " · ".join(ETIQUETAS)
+
+
+def etiqueta(estado):
+    return f"{COLOR.get(estado, '⚪')} {estado}"
+
+
+def estado_de(etiqueta_o_estado):
+    """Quita el indicador de color: '🟢 Validado' → 'Validado'."""
+    texto = str(etiqueta_o_estado or "").strip()
+    return next((e for e in ESTADOS if texto.endswith(e)), "Pendiente")
 FORMATO = "ImportaCR-expediente"
 VERSION = 1
 
@@ -148,7 +161,24 @@ def guia_documentos(exp):
 
 
 # ------------------------------------------------------------------ correos
-def _resumen(exp, liq=None):
+IDIOMAS = ["Español", "English"]
+
+# Nombres en inglés de los documentos más comunes, para escribir a proveedores y transportistas extranjeros.
+EN = {"Factura comercial": "Commercial invoice", "Documento de transporte": "Transport document (bill of lading or air waybill)",
+      "Certificado o declaración de origen": "Certificate or declaration of origin",
+      "Lista de empaque (recomendada)": "Packing list", "Declaración del valor aduanero": "Customs value declaration",
+      "Declaración Única Aduanera (DUA)": "Customs declaration (DUA)", "Registro como importador": "Importer registration",
+      "Ficha técnica y manual del equipo": "Technical data sheet and equipment manual"}
+EN_ESTADO = {"Pendiente": "pending", "Solicitado": "requested", "Recibido": "received", "Validado": "validated"}
+
+
+def _resumen(exp, liq=None, idioma="Español"):
+    if idioma == "English":
+        lineas = [f"Shipment: {exp['nombre']}", f"Goods: {exp['descripcion']}",
+                  f"Costa Rica tariff code: {exp['inciso']}", f"Origin: {exp['origen']}",
+                  f"Port of entry: {exp['puerto']} ({ {'Marítimo': 'sea freight', 'Aéreo': 'air freight', 'Terrestre': 'land freight'}.get(exp.get('transporte', ''), exp.get('transporte', ''))}) · Incoterm {exp.get('incoterm', '')}",
+                  f"FOB value US${exp.get('fob') or 0:,.2f}"]
+        return lineas
     lineas = [f"Expediente: {exp['nombre']}",
               f"Mercancía: {exp['descripcion']}",
               f"Inciso arancelario: {exp['inciso']}",
@@ -162,28 +192,68 @@ def _resumen(exp, liq=None):
     return lineas
 
 
-def mailto(exp, rol, liq=None):
-    """(correo, enlace mailto) con un mensaje ya redactado para la parte indicada, o None si no tiene correo."""
-    p = next((x for x in partes(exp) if x.get("Rol") == rol and x.get("Correo")), None)
-    if not p:
-        return None
+def contacto(exp, rol):
+    return next((x for x in partes(exp) if x.get("Rol") == rol), {})
+
+
+def plantilla(exp, rol, liq=None, idioma="Español", remitente=""):
+    """(asunto, cuerpo) del correo para la parte indicada, con sus documentos y los datos del expediente."""
+    p = contacto(exp, rol)
+    nombre = (p.get("Nombre o empresa") or "").strip()
     pend = pendientes_por_parte(exp).get(rol, [])
-    saludo = f"Hola{(' ' + p['Nombre o empresa']) if p.get('Nombre o empresa') else ''}:"
+    docs = estado_docs(exp)
+    firma = remitente.strip() or ("[Su nombre]" if idioma == "Español" else "[Your name]")
+    if idioma == "English":
+        asunto = f"Documents required · shipment {exp['nombre']} to Costa Rica"
+        cuerpo = [f"Dear {nombre or 'Sir or Madam'},", "",
+                  f"For the import into Costa Rica of {exp['descripcion']}, we kindly ask you to send us the "
+                  "following documents:", ""]
+        cuerpo += [f"- {EN.get(n, n)} (status: {EN_ESTADO[e]})" for n, e in pend] or ["- No documents pending."]
+        if any("origen" in n.lower() for n, _ in pend) and exp.get("tratado"):
+            cuerpo += ["", f"The certificate of origin is needed to apply the preferential treatment of the "
+                       f"{exp['tratado']}."]
+        cuerpo += ["", "Shipment details:"] + _resumen(exp, idioma="English")
+        cuerpo += ["", "Please send the documents in PDF to this e-mail address. Thank you in advance.", "",
+                   "Best regards,", firma]
+        return asunto, "\n".join(cuerpo)
+
+    saludo = f"Estimado(a) {nombre}:" if nombre else "Buen día:"
     if rol == "Agente aduanero":
         asunto = f"Expediente de importación {exp['nombre']} · inciso {exp['inciso']}"
-        cuerpo = [saludo, "", "Le comparto los datos del expediente para preparar el DUA:", ""] + _resumen(exp, liq)
-        estado = [f"- {n}: {d['estado']} ({d['resp']})" for (_, n, _), d in
-                  zip(documentos(exp), [estado_docs(exp)[c] for c, _, _ in documentos(exp)])]
-        cuerpo += ["", "Estado de los documentos:"] + estado
-        cuerpo += ["", "Adjunto el paquete de ImportaCR (Excel) y el expediente (.json), que puede abrir en ImportaCR."]
+        cuerpo = [saludo, "", "Le comparto los datos del expediente para preparar y transmitir el DUA:", ""]
+        cuerpo += _resumen(exp, liq)
+        cuerpo += ["", "Estado de los documentos:"]
+        cuerpo += [f"- {COLOR[docs[c]['estado']]} {n}: {docs[c]['estado'].lower()} (responsable: {docs[c]['resp']})"
+                   for c, n, _ in documentos(exp)]
+        cuerpo += ["", "Adjunto el paquete de ImportaCR (Excel) con los datos, la liquidación estimada y el estado de "
+                   "los documentos, y el expediente (.json), que puede abrir en ImportaCR. Los documentos recibidos "
+                   "van adjuntos en PDF.", "",
+                   "Quedo atento(a) a la confirmación de las tarifas del inciso, la liquidación del DUA y el canal "
+                   "de aforo asignado.", "", "Saludos cordiales,", firma]
     else:
-        asunto = f"Documentos pendientes · importación {exp['nombre']}"
-        cuerpo = [saludo, "", f"Para la importación de {exp['descripcion']} necesitamos los siguientes documentos:", ""]
+        asunto = f"Documentos requeridos · importación {exp['nombre']}"
+        cuerpo = [saludo, "", f"Para la importación de {exp['descripcion']} necesitamos que nos envíe los siguientes "
+                  "documentos:", ""]
         cuerpo += [f"- {n} (estado: {e.lower()})" for n, e in pend] or ["- No hay documentos pendientes a su cargo."]
+        if any("origen" in n.lower() for n, _ in pend) and exp.get("tratado"):
+            cuerpo += ["", f"El certificado de origen es necesario para aplicar el trato preferencial del "
+                       f"{exp['tratado']}."]
         cuerpo += ["", "Datos de referencia:"] + _resumen(exp)
-    cuerpo += ["", "Saludos."]
-    url = f"mailto:{quote(p['Correo'])}?subject={quote(asunto)}&body={quote(chr(10).join(cuerpo))}"
-    return p["Correo"], url
+        cuerpo += ["", "Le agradecemos enviarlos en PDF a este correo.", "", "Saludos cordiales,", firma]
+    return asunto, "\n".join(cuerpo)
+
+
+def enlace_correo(correo, asunto, cuerpo):
+    return f"mailto:{quote(correo)}?subject={quote(asunto)}&body={quote(cuerpo)}"
+
+
+def mailto(exp, rol, liq=None, idioma="Español", remitente=""):
+    """(correo, enlace mailto) con la plantilla para la parte indicada, o None si no tiene correo."""
+    p = contacto(exp, rol)
+    if not p.get("Correo"):
+        return None
+    asunto, cuerpo = plantilla(exp, rol, liq, idioma, remitente)
+    return p["Correo"], enlace_correo(p["Correo"], asunto, cuerpo)
 
 
 # ------------------------------------------------------------------ expediente en archivo

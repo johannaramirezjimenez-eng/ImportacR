@@ -758,20 +758,22 @@ with t_perm:
             continue
         st.markdown(f"**{titulo}**")
         df = pd.DataFrame([{"Documento": n, "Quién lo emite o tramita": d, "Responsable": docs[k]["resp"],
-                            "Estado": docs[k]["estado"]} for k, n, d in filas])
+                            "Estado": intercambio.etiqueta(docs[k]["estado"])} for k, n, d in filas])
         editado = st.data_editor(
             df, hide_index=True, use_container_width=True, key=f"{exp['id']}.docs.{prefijo}",
             disabled=["Documento", "Quién lo emite o tramita"],
             column_config={"Responsable": st.column_config.SelectboxColumn(options=intercambio.roles(exp), required=True),
-                           "Estado": st.column_config.SelectboxColumn(options=intercambio.ESTADOS, required=True),
+                           "Estado": st.column_config.SelectboxColumn(options=intercambio.ETIQUETAS, required=True),
                            "Quién lo emite o tramita": st.column_config.TextColumn(width="large")})
         for (k, _, _), (_, fila) in zip(filas, editado.iterrows()):
-            docs[k] = {"resp": fila["Responsable"], "estado": fila["Estado"]}
+            docs[k] = {"resp": fila["Responsable"], "estado": intercambio.estado_de(fila["Estado"])}
     obligatorios = [k for k, *_ in items if not k.startswith("x")]
     listos = sum(1 for k in obligatorios if docs[k]["estado"] == "Validado")
     with encabezado:
         st.subheader(f"Permisos y documentos · {listos} de {len(obligatorios)} validados")
         st.progress(listos / len(obligatorios))
+        conteo = {e: sum(1 for k, *_ in items if docs[k]["estado"] == e) for e in intercambio.ESTADOS}
+        st.markdown("  ·  ".join(f"{intercambio.COLOR[e]} **{conteo[e]}** {e.lower()}" for e in intercambio.ESTADOS))
         pend = intercambio.pendientes_por_parte(exp)
         if pend:
             st.markdown("**Pendientes por parte:** " + " · ".join(
@@ -860,20 +862,49 @@ with t_colab:
     exp["partes"] = [{k: ("" if pd.isna(v) else str(v)) for k, v in fila.items()}
                      for fila in ed.to_dict("records") if str(fila.get("Rol") or "").strip()]
 
-    st.markdown("##### 2. Qué le toca a cada parte")
+    st.markdown("##### 2. Qué le toca a cada parte y correo para enviarle")
+    st.caption(f"Estados: {intercambio.LEYENDA}. El responsable y el estado de cada documento se actualizan en la "
+               "pestaña Permisos.")
+    remitente = st.text_input("Firma de los correos", key=f"{exp['id']}.firma",
+                              value=exp["verificacion"].get("responsable", ""),
+                              placeholder="Su nombre y empresa")
     pend = intercambio.pendientes_por_parte(exp)
-    cols = st.columns(max(1, len(intercambio.roles(exp))))
-    for col, rol in zip(cols, intercambio.roles(exp)):
-        with col:
-            st.markdown(f"**{rol}**")
-            items_rol = pend.get(rol, [])
-            st.markdown("\n".join(f"- {n} · {e.lower()}" for n, e in items_rol) if items_rol else "Sin pendientes.")
-            correo = intercambio.mailto(exp, rol, liq)
-            if correo:
-                st.link_button(f"Escribir a {correo[0]}", correo[1], use_container_width=True)
-            else:
-                st.caption("Agregue su correo en la tabla de partes para enviarle un mensaje ya redactado.")
-    st.caption("El responsable y el estado de cada documento se actualizan en la pestaña Permisos.")
+    docs_est = intercambio.estado_docs(exp)
+    for rol in intercambio.roles(exp):
+        items_rol = [(n, docs_est[c]["estado"]) for c, n, _ in intercambio.documentos(exp) if docs_est[c]["resp"] == rol]
+        abiertos = len(pend.get(rol, []))
+        contacto = intercambio.contacto(exp, rol)
+        titulo = f"{rol}" + (f" · {contacto.get('Nombre o empresa')}" if contacto.get("Nombre o empresa") else "")
+        titulo += f" · {abiertos} pendiente{'s' if abiertos != 1 else ''}" if abiertos else " · al día"
+        with st.expander(titulo, expanded=False):
+            c1, c2 = st.columns([1, 1.6], gap="large")
+            with c1:
+                st.markdown("**Documentos a su cargo**")
+                st.markdown("\n".join(f"- {intercambio.COLOR[e]} {n}" for n, e in items_rol) if items_rol
+                            else "Ninguno asignado.")
+            with c2:
+                idioma = "Español"
+                if rol in ("Proveedor", "Transportista o consolidador"):
+                    idioma = st.radio("Idioma del correo", intercambio.IDIOMAS, horizontal=True,
+                                      key=f"{exp['id']}.idioma.{rol}")
+                asunto0, cuerpo0 = intercambio.plantilla(exp, rol, liq, idioma, remitente)
+                # La plantilla se rehace cuando cambian los datos; lo que se edite a mano se conserva hasta entonces.
+                firma_k = f"{exp['id']}.plantilla.{rol}"
+                if st.session_state.get(firma_k + ".base") != (asunto0, cuerpo0):
+                    st.session_state[firma_k + ".base"] = (asunto0, cuerpo0)
+                    st.session_state[firma_k + ".asunto"] = asunto0
+                    st.session_state[firma_k + ".cuerpo"] = cuerpo0
+                asunto = st.text_input("Asunto", key=firma_k + ".asunto")
+                cuerpo = st.text_area("Mensaje", key=firma_k + ".cuerpo", height=260)
+                if contacto.get("Correo"):
+                    st.link_button(f"Abrir en mi correo · para {contacto['Correo']}",
+                                   intercambio.enlace_correo(contacto["Correo"], asunto, cuerpo),
+                                   type="primary", use_container_width=True)
+                    if rol == "Agente aduanero":
+                        st.caption("Adjunte el paquete Excel y el expediente (.json) de la sección 4.")
+                else:
+                    st.caption("Agregue el correo de esta parte en la tabla de arriba para abrir el mensaje en su "
+                               "programa de correo. Mientras tanto, puede copiar el texto.")
 
     st.markdown("##### 3. Documentos que prepara el importador")
     for nombre, texto, aplica in intercambio.guia_documentos(exp):
@@ -898,7 +929,7 @@ with t_colab:
                            use_container_width=True)
         st.caption("Otra persona lo abre en ImportaCR desde la barra lateral («Abrir expediente recibido») y sigue "
                    "trabajando con los mismos datos.")
-    correo_agente = intercambio.mailto(exp, "Agente aduanero", liq)
+    correo_agente = intercambio.mailto(exp, "Agente aduanero", liq, remitente=remitente)
     if correo_agente:
         st.link_button(f"Escribir al agente aduanero ({correo_agente[0]})", correo_agente[1], type="primary")
         st.caption("El correo se abre ya redactado; adjunte los dos archivos descargados.")
