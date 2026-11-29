@@ -82,7 +82,7 @@ def demostraciones():
 def nuevo(nombre, tipo, origen, inciso, puerto, unidades):
     alcohol = ({"cajas": 1, "por_caja": 12, "ml": 750, "grado": 40.0, "auto": True}
                if TIPOS[tipo].get("alcohol") else None)
-    exp = _base(nombre=nombre, tipo=tipo, descripcion=f"{tipo} originario de {origen}", inciso=inciso or "Por clasificar",
+    exp = _base(nombre=nombre, tipo=tipo, descripcion=f"{tipo} · origen: {origen}", inciso=inciso or "Por clasificar",
                 origen=origen, puerto=puerto, fob=0.0, flete=0.0, seguro=0.0, tc=0.0,
                 usa_pref=bool(PAISES.get(origen)), alcohol=alcohol, unidades=max(1, int(unidades)))
     if alcohol:

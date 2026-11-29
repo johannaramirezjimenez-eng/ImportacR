@@ -11,7 +11,7 @@ import streamlit as st
 import arancel
 import bccr
 from casos import demostraciones, documentos_de, nuevo
-from catalogo import (ESPECIFICO_ALCOHOL, tarifa_alcohol_desactualizada, tramo_alcohol, ETAPAS, FUENTES, NORMATIVA, PAISES, PUERTOS, RIESGOS,
+from catalogo import (ESPECIFICO_ALCOHOL, tarifa_alcohol_desactualizada, tipo_sugerido, tramo_alcohol, ETAPAS, FUENTES, NORMATIVA, PAISES, PUERTOS, RIESGOS,
                       TICA_URL, TIPOS)
 from motor import calcular, colones, costo_bodega, desgravacion_cafta, pct
 
@@ -57,6 +57,11 @@ if "expedientes" not in st.session_state:
 exps = st.session_state.expedientes
 
 
+def dolares(x):
+    """Monto en dólares con el formato de Costa Rica: US$3 000,00."""
+    return "US$" + f"{x:,.2f}".replace(",", " ").replace(".", ",")
+
+
 def activo():
     return next(e for e in exps if e["id"] == st.session_state.activo)
 
@@ -76,10 +81,10 @@ def estado_tarifas(exp):
     v = exp["verificacion"]
     if v["fecha"]:
         quien = f" por {v['responsable']}" if v["responsable"] else ""
-        return "ok", f"Verificado en el TICA el {v['fecha'].strftime('%d/%m/%Y')}{quien}"
+        return "ok", f"Tarifas verificadas en el TICA el {v['fecha'].strftime('%d/%m/%Y')}{quien}"
     if exp["referencia_tarifas"]:
         return "ok", "Tarifas de referencia oficial"
-    return "alerta", "Tarifas sin verificar"
+    return "alerta", "Tarifas pendientes de verificar en el TICA"
 
 
 def token_bccr():
@@ -149,24 +154,60 @@ CORTO = {"pref": "Preferencial", "dai": "DAI", "sc": "Selectivo", "l6946": "Ley 
 # ------------------------------------------------------------------ nuevo expediente
 @st.dialog("Nuevo expediente de importación", width="large")
 def dialogo_nuevo(inciso_inicial=""):
-    with st.form("nuevo"):
-        c1, c2 = st.columns(2)
-        nombre = c1.text_input("Nombre del producto", placeholder="Café tostado colombiano")
-        tipo = c2.selectbox("Tipo de mercancía", list(TIPOS))
-        origen = c1.selectbox("País de origen", list(PAISES))
-        inciso = c2.text_input("Inciso arancelario", value=inciso_inicial,
-                               help="Si no lo conoce, búsquelo en la pestaña Clasificación arancelaria.")
-        puerto = c1.selectbox("Aduana de ingreso", list(PUERTOS))
-        unidades = c2.number_input("Unidades a importar", min_value=1, value=1)
-        enviado = st.form_submit_button("Crear expediente", type="primary")
+    st.markdown("**1. Clasificación arancelaria**")
+    st.caption("Todo el expediente parte del inciso: de él dependen las tarifas, los permisos y el trato preferencial.")
+    consulta = st.text_input("Buscar la mercancía por nombre o código", value=inciso_inicial, key="nuevo_q",
+                             placeholder="Ej.: whisky, sérum, envasadora, 3304")
+    resultados, recomendado, motivo = arancel.buscar(consulta) if consulta.strip() else ([], None, "")
+    fila = None
+    if resultados:
+        opciones = resultados[:40]
+
+        def etiqueta(f):
+            texto = f"{arancel.formato_codigo(f['codigo'])} · {f['descripcion']}"
+            if f["descripcion"].lower().startswith(("otros", "otras", "los demás", "las demás")):
+                texto += f" ({f['capitulo_nombre'].lower()})"
+            return ("★ " if f is recomendado else "") + texto
+
+        i = st.selectbox("Inciso arancelario", range(len(opciones)), format_func=lambda n: etiqueta(opciones[n]),
+                         key=f"nuevo_sel.{consulta}")
+        fila = opciones[i]
+        hermanas = [h for h in arancel.subpartida(fila["codigo"]) if h["codigo"] != fila["codigo"]]
+        detalle = [f"Capítulo {fila['capitulo']:02d}, {fila['capitulo_nombre']}."]
+        if fila is recomendado and motivo:
+            detalle.insert(0, f"★ Recomendado: {motivo}")
+        if hermanas:
+            detalle.append("Misma subpartida: " + " · ".join(
+                f"{arancel.formato_codigo(h['codigo'])} {h['descripcion']}" for h in hermanas[:3]) + ".")
+        st.caption(" ".join(detalle))
+    elif consulta.strip():
+        st.warning("No se encontraron líneas en la lista. Pruebe con otra palabra o con los primeros dígitos del código.")
+
+    st.markdown("**2. Datos del expediente**")
+    c1, c2 = st.columns(2)
+    nombre = c1.text_input("Nombre del producto", placeholder="Café tostado colombiano", key="nuevo_nombre")
+    tipos = list(TIPOS)
+    sugerido = tipo_sugerido(fila["codigo"]) if fila else "Otra mercancía"
+    tipo = c2.selectbox("Tipo de mercancía", tipos, index=tipos.index(sugerido), key=f"nuevo_tipo.{sugerido}",
+                        help="Se sugiere según el capítulo del inciso; determina los permisos del expediente.")
+    origen = c1.selectbox("País de origen", list(PAISES), key="nuevo_origen")
+    puerto = c2.selectbox("Aduana de ingreso", list(PUERTOS), key="nuevo_puerto")
+    unidades = c1.number_input("Unidades a importar", min_value=1, value=1, key="nuevo_unidades")
+
     tratado = PAISES.get(origen)
-    st.caption(f"Tratado aplicable: {tratado}." if tratado else f"{origen} no tiene tratado comercial vigente con Costa Rica: se aplica el DAI general.")
+    st.caption(f"Tratado aplicable: {tratado}." if tratado else
+               f"{origen} no tiene tratado comercial vigente con Costa Rica: se aplica el DAI general.")
+    if fila:
+        for nivel_nota, nota in arancel.notas_cafta(fila["codigo"], origen):
+            (st.warning if nivel_nota == "bloquea" else st.info)(nota)
     if TIPOS[tipo].get("nota"):
         st.caption(TIPOS[tipo]["nota"])
-    if enviado:
-        exp = nuevo(nombre.strip() or "Expediente sin nombre", tipo, origen, inciso.strip(), puerto, unidades)
-        fila = arancel.obtener(exp["inciso"])
-        if fila and tratado == "CAFTA-DR":
+
+    if st.button("Crear expediente", type="primary", disabled=fila is None, use_container_width=True):
+        inciso = arancel.formato_codigo(fila["codigo"])
+        nombre_auto = consulta.strip().capitalize() if any(ch.isalpha() for ch in consulta) else fila["descripcion"]
+        exp = nuevo(nombre.strip() or nombre_auto, tipo, origen, inciso, puerto, unidades)
+        if tratado == "CAFTA-DR":
             d = desgravacion_cafta(fila["categoria"], fila["base"], date.today().year)
             bloqueo = any(t == "bloquea" for t, _ in arancel.notas_cafta(fila["codigo"], origen))
             if d["aplica"] and not bloqueo:
@@ -174,7 +215,11 @@ def dialogo_nuevo(inciso_inicial=""):
         aplicar_tc_bccr(exp, date.today())
         exps.append(exp)
         st.session_state.activo = exp["id"]
+        for k in [k for k in st.session_state if str(k).startswith("nuevo_")]:
+            del st.session_state[k]
         st.rerun()
+    if fila is None:
+        st.caption("Elija el inciso arancelario para poder crear el expediente.")
 
 
 # ------------------------------------------------------------------ barra lateral
@@ -190,11 +235,25 @@ with st.sidebar:
     exp = activo()
     st.divider()
     st.markdown("**Verificación de tarifas**")
-    fecha = st.date_input("Fecha de verificación en el TICA", value=exp["verificacion"]["fecha"],
-                          key=f"{exp['id']}.vf", format="DD/MM/YYYY")
-    resp = st.text_input("Responsable", value=exp["verificacion"]["responsable"], key=f"{exp['id']}.vr")
-    exp["verificacion"] = {"fecha": fecha, "responsable": resp}
-    st.link_button("Abrir el arancel integrado (TICA)", TICA_URL, use_container_width=True)
+    ver = exp["verificacion"]
+    ver["responsable"] = st.text_input("Responsable", value=ver["responsable"], key=f"{exp['id']}.vr",
+                                       placeholder="Nombre de quien verifica")
+    if ver["fecha"]:
+        st.success(f"Verificadas en el TICA el {ver['fecha'].strftime('%d/%m/%Y')}"
+                   + (f" por {ver['responsable']}" if ver["responsable"] else "") + ".")
+        st.link_button("Abrir el arancel integrado (TICA)", TICA_URL, use_container_width=True)
+        if st.button("Quitar verificación", use_container_width=True, key=f"{exp['id']}.vquitar"):
+            ver["fecha"] = None
+            st.rerun()
+    else:
+        st.warning("Tarifas pendientes de verificar en el TICA.")
+        st.caption("Abra el arancel integrado, compare las tarifas del inciso con las de la pestaña Liquidación "
+                   "y luego márquelas como verificadas.")
+        st.link_button("1. Abrir el arancel integrado (TICA)", TICA_URL, use_container_width=True)
+        if st.button("2. Marcar tarifas como verificadas", type="primary", use_container_width=True,
+                     key=f"{exp['id']}.vmarcar"):
+            ver["fecha"] = date.today()
+            st.rerun()
     if not exp["demo"] and st.button("Eliminar expediente", use_container_width=True):
         exps.remove(exp)
         st.session_state.activo = exps[0]["id"]
@@ -348,7 +407,7 @@ with tabs[1]:
             st.markdown('<div class="etq">Obligación tributaria estimada</div>'
                         f'<div class="total">{colones(liq["obligacion"])}</div>'
                         f'<div class="etq">Equivale al {pct(liq["obligacion"] / liq["va"] * 100, 1)} del valor aduanero '
-                        f'(US${liq["va_usd"]:,.2f} × {colones(liq["tc"])}).</div>', unsafe_allow_html=True)
+                        f'({dolares(liq["va_usd"])} × {colones(liq["tc"])}).</div>', unsafe_allow_html=True)
 
             # Cascada: cada tributo se apila sobre el valor aduanero hasta llegar al total.
             nombres = ["Valor aduanero"] + [CORTO[k] for k, *_ in liq["lineas"]] + ["Total"]
@@ -359,11 +418,12 @@ with tabs[1]:
             fig = go.Figure(go.Bar(x=nombres, y=alturas, base=bases, marker_color=colores,
                                    hovertemplate="%{x}: ¢%{y:,.2f}<extra></extra>"))
             fig.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), showlegend=False, bargap=0.25,
+                              separators=", ",
                               plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
                               yaxis=dict(tickformat=",.0f", gridcolor="#e6edf3"))
             st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
-            filas = [(f"Valor aduanero en colones<small>US${liq['va_usd']:,.2f} × {colones(liq['tc'])}</small>", colones(liq["va"]))]
+            filas = [(f"Valor aduanero en colones<small>{dolares(liq['va_usd'])} × {colones(liq['tc'])}</small>", colones(liq["va"]))]
             filas += [(f"{n}<small>{f}</small>", colones(v)) for _, n, f, v in liq["lineas"]]
             filas += [("Total de tributos", colones(liq["obligacion"]))]
             tabla(["Concepto y base de cálculo", "Monto"], filas, numericas=(1,), suma=True)
@@ -530,6 +590,11 @@ with tabs[2]:
 # ================================================================== 4. Permisos
 with tabs[3]:
     items = documentos_de(exp)
+    # Las casillas guardan su estado en la sesión; se lee antes de contar para que el avance esté al día.
+    for k, *_ in items:
+        clave = f"{exp['id']}.{k}"
+        if clave in st.session_state:
+            exp["checks"][k] = st.session_state[clave]
     listos = sum(1 for k, *_ in items if exp["checks"].get(k))
     st.subheader(f"Permisos y documentos · {listos} de {len(items)} completos")
     st.progress(listos / len(items))
@@ -539,8 +604,10 @@ with tabs[3]:
             st.markdown(f"**{titulo}**")
             for k, nombre, detalle in items:
                 if k.startswith(prefijo):
-                    exp["checks"][k] = st.checkbox(f"{nombre}", value=exp["checks"].get(k, False),
-                                                   key=f"{exp['id']}.{k}", help=detalle)
+                    clave = f"{exp['id']}.{k}"
+                    if clave not in st.session_state:
+                        st.session_state[clave] = exp["checks"].get(k, False)
+                    exp["checks"][k] = st.checkbox(f"{nombre}", key=clave, help=detalle)
                     st.caption(detalle)
     st.caption("Las notas técnicas asociadas a cada inciso se consultan en el arancel integrado del TICA y se tramitan "
                "ante la institución rectora, en la mayoría de los casos por medio de la VUCE.")

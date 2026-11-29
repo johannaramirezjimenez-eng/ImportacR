@@ -287,3 +287,23 @@ NORMATIVA = [
     "Tratado de Libre Comercio República Dominicana–Centroamérica–Estados Unidos (Ley 8622)",
     "Leyes aprobatorias de los demás tratados comerciales vigentes",
 ]
+
+
+def tipo_sugerido(codigo):
+    """Tipo de mercancía más probable según el capítulo o la partida del inciso (orienta los permisos)."""
+    c = "".join(ch for ch in str(codigo) if ch.isdigit())
+    if len(c) < 4:
+        return "Otra mercancía"
+    cap, partida = int(c[:2]), int(c[:4])
+    if 2203 <= partida <= 2208:
+        return "Bebida alcohólica"
+    if 9018 <= partida <= 9022:
+        return "Equipo o material biomédico"
+    if cap == 33 or partida == 3401:
+        return "Cosmético o producto de higiene"
+    reglas = [((1, 5), "Producto o subproducto de origen animal"), ((6, 14), "Producto agrícola o vegetal"),
+              ((15, 24), "Alimento o bebida no alcohólica"), ((28, 29), "Químico, plaguicida o sustancia peligrosa"),
+              ((30, 30), "Medicamento o producto natural"), ((31, 32), "Químico, plaguicida o sustancia peligrosa"),
+              ((38, 38), "Químico, plaguicida o sustancia peligrosa"), ((50, 67), "Textil, ropa o calzado"),
+              ((84, 84), "Maquinaria o equipo industrial"), ((85, 85), "Electrónico o electrodoméstico")]
+    return next((t for (a, b), t in reglas if a <= cap <= b), "Otra mercancía")
