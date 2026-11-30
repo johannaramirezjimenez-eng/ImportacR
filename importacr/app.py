@@ -369,7 +369,28 @@ with t_liq:
     izq, der = st.columns([1, 1.25], gap="large")
     with izq:
         st.subheader("Valor aduanero")
-        campo(exp, "fob", "Valor FOB (US$)", min_value=0.0, step=100.0)
+        INCOTERMS = ["EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP"]
+        c1, c2 = st.columns([1, 2])
+        exp["incoterm"] = c1.selectbox("Incoterm 2020", INCOTERMS,
+                                       index=INCOTERMS.index(exp["incoterm"]) if exp.get("incoterm") in INCOTERMS else 3,
+                                       key=f"{exp['id']}.incoterm")
+        exp["lugar_incoterm"] = c2.text_input("Lugar convenido", value=exp.get("lugar_incoterm", ""),
+                                              key=f"{exp['id']}.lugar_incoterm",
+                                              placeholder="Ej.: almacén del consolidador, Greenock")
+        campo(exp, "fob", f"Precio de la mercancía · {exp['incoterm']} (US$)", min_value=0.0, step=100.0,
+              help="Precio pactado según el Incoterm. El valor aduanero suma el flete y el seguro hasta la aduana de "
+                   "ingreso cuando el Incoterm no los incluye.")
+        if exp["incoterm"] in ("FAS", "FOB", "CFR", "CIF") and exp.get("transporte") != "Marítimo":
+            st.warning(f"{exp['incoterm']} es un Incoterm solo para transporte marítimo. Para carga "
+                       f"{ {'Aéreo': 'aérea', 'Terrestre': 'terrestre'}.get(exp.get('transporte', ''), '')} corresponde FCA, CPT o CIP "
+                       "(Incoterms 2020).")
+        if exp["incoterm"] in ("CFR", "CIF", "CPT", "CIP"):
+            st.caption("Con este Incoterm el precio ya incluye el flete" +
+                       (" y el seguro" if exp["incoterm"] in ("CIF", "CIP") else "") +
+                       " hasta destino: no los vuelva a sumar abajo.")
+        elif exp["incoterm"] in ("DAP", "DPU", "DDP"):
+            st.caption("Con este Incoterm el precio incluye costos posteriores a la llegada, que no forman parte del "
+                       "valor aduanero: descuéntelos del precio.")
         campo(exp, "flete", "Flete internacional (US$)", min_value=0.0, step=50.0)
         campo(exp, "seguro", "Seguro (US$)", min_value=0.0, step=10.0)
         c1, c2 = st.columns([1.4, 1])
@@ -487,7 +508,7 @@ with t_liq:
     liq = calcular(exp)
     with der:
         if liq["va"] <= 0:
-            st.info("Para generar la liquidación se necesitan el valor FOB, el flete, el seguro y el tipo de cambio. "
+            st.info("Para generar la liquidación se necesitan el precio de la mercancía, el flete, el seguro y el tipo de cambio. "
                     "Use el botón «Actualizar tipo de cambio del BCCR» o ingrese el valor manualmente.")
         else:
             st.markdown('<div class="etq">Obligación tributaria estimada</div>'
@@ -582,7 +603,7 @@ with t_clasif:
     with c1:
         st.markdown(f"**Mercancía:** {exp['descripcion']}  \n**Inciso:** {exp['inciso']}  \n"
                     f"**Origen:** {exp['origen']}  \n**Tratado:** {exp['tratado'] or 'Sin tratado comercial'}  \n"
-                    f"**Incoterm:** {exp['incoterm']}")
+                    f"**Incoterm:** {intercambio.incoterm(exp)}")
     with c2:
         t = exp["tasas"]
         vigentes = [("DAI", t["dai"]), ("Selectivo de consumo", t["sc"]), ("Ley 6946", t["l6946"]),
@@ -887,6 +908,18 @@ with t_colab:
                 if rol in ("Proveedor", "Transportista o consolidador"):
                     idioma = st.radio("Idioma del correo", intercambio.IDIOMAS, horizontal=True,
                                       key=f"{exp['id']}.idioma.{rol}")
+                if idioma == "English":
+                    exp["nombre_en"] = st.text_input("Shipment reference (English)", value=exp.get("nombre_en", ""),
+                                                     key=f"{exp['id']}.nombre_en.{rol}",
+                                                     placeholder="Ej.: Scotch whisky")
+                    exp["descripcion_en"] = st.text_input("Goods description (English)",
+                                                          value=exp.get("descripcion_en", ""),
+                                                          key=f"{exp['id']}.descripcion_en.{rol}",
+                                                          placeholder="Ej.: Scotch whisky, 750 ml bottles, 40% ABV")
+                    if exp.get("lugar_incoterm"):
+                        exp["lugar_incoterm_en"] = st.text_input(
+                            f"Incoterm place (English) · {exp['incoterm']}", value=exp.get("lugar_incoterm_en", ""),
+                            key=f"{exp['id']}.lugar_en.{rol}", placeholder="Ej.: consolidator's warehouse, Greenock")
                 asunto0, cuerpo0 = intercambio.plantilla(exp, rol, liq, idioma, remitente)
                 # La plantilla se rehace cuando cambian los datos; lo que se edite a mano se conserva hasta entonces.
                 firma_k = f"{exp['id']}.plantilla.{rol}"

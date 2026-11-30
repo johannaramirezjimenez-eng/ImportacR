@@ -126,7 +126,7 @@ def guia_documentos(exp):
         ("Factura comercial original",
          f"La emite el proveedor. Debe describir con precisión la mercancía ({exp['descripcion']}), las cantidades "
          f"({exp.get('unidades', 1)} unidades), los precios unitarios y el valor total, las condiciones de venta y de "
-         f"pago y el término de entrega (Incoterm {exp.get('incoterm', 'FOB')}). Si está en otro idioma, conviene "
+         f"pago y el término de entrega (Incoterm {incoterm(exp)}). Si está en otro idioma, conviene "
          "adjuntar una traducción.", True),
         (f"Documento de transporte: {doc_transp}",
          "Original, a nombre del importador (titular) o con endoso o cesión a su nombre. Lo emite el transportista "
@@ -171,20 +171,62 @@ EN = {"Factura comercial": "Commercial invoice", "Documento de transporte": "Tra
       "Ficha técnica y manual del equipo": "Technical data sheet and equipment manual"}
 EN_ESTADO = {"Pendiente": "pending", "Solicitado": "requested", "Recibido": "received", "Validado": "validated"}
 
+PAIS_EN = {"Alemania": "Germany", "Bélgica": "Belgium", "España": "Spain", "Francia": "France", "Irlanda": "Ireland",
+           "Italia": "Italy", "Países Bajos": "the Netherlands", "Portugal": "Portugal", "Reino Unido": "the United Kingdom",
+           "Suiza": "Switzerland", "Noruega": "Norway", "Estados Unidos": "the United States",
+           "República Dominicana": "the Dominican Republic", "México": "Mexico", "Canadá": "Canada", "Panamá": "Panama",
+           "Guatemala": "Guatemala", "El Salvador": "El Salvador", "Honduras": "Honduras", "Nicaragua": "Nicaragua",
+           "Chile": "Chile", "Perú": "Peru", "Colombia": "Colombia", "China": "China", "Singapur": "Singapore",
+           "Corea del Sur": "South Korea", "Trinidad y Tobago": "Trinidad and Tobago", "Jamaica": "Jamaica",
+           "Barbados": "Barbados", "Argentina": "Argentina", "Brasil": "Brazil", "India": "India", "Japón": "Japan",
+           "Taiwán": "Taiwan", "Turquía": "Türkiye", "Vietnam": "Vietnam", "Otro país": "the country of origin"}
+TRATADO_EN = {
+    "Acuerdo de Asociación Centroamérica–Reino Unido": "Central America–United Kingdom Association Agreement",
+    "Acuerdo de Asociación Centroamérica–Unión Europea": "EU–Central America Association Agreement",
+    "CAFTA-DR": "Dominican Republic–Central America–United States Free Trade Agreement (CAFTA-DR)",
+    "Mercado Común Centroamericano": "Central American Common Market",
+    "TLC Centroamérica–AELC": "Central America–EFTA Free Trade Agreement",
+    "TLC Centroamérica–Chile": "Central America–Chile Free Trade Agreement",
+    "TLC Centroamérica–Corea": "Korea–Central America Free Trade Agreement",
+    "TLC Centroamérica–México": "Mexico–Central America Free Trade Agreement",
+    "TLC Centroamérica–Panamá": "Central America–Panama Free Trade Agreement",
+    "TLC Costa Rica–CARICOM": "Costa Rica–CARICOM Free Trade Agreement",
+    "TLC Costa Rica–Canadá": "Canada–Costa Rica Free Trade Agreement",
+    "TLC Costa Rica–China": "China–Costa Rica Free Trade Agreement",
+    "TLC Costa Rica–Colombia": "Colombia–Costa Rica Free Trade Agreement",
+    "TLC Costa Rica–Perú": "Peru–Costa Rica Free Trade Agreement",
+    "TLC Costa Rica–Singapur": "Singapore–Costa Rica Free Trade Agreement"}
+PUERTO_EN = {"Moín (Limón)": "Port of Moín, Limón, Costa Rica", "Caldera": "Port of Caldera, Costa Rica",
+             "Juan Santamaría (aéreo)": "Juan Santamaría International Airport, Costa Rica",
+             "Peñas Blancas (terrestre)": "Peñas Blancas border crossing, Costa Rica"}
+TRANSPORTE_EN = {"Marítimo": "sea freight", "Aéreo": "air freight", "Terrestre": "road freight"}
+
+
+def incoterm(exp, idioma="Español"):
+    """Incoterm con su lugar convenido: 'FCA (almacén del consolidador, Greenock)'."""
+    lugar = exp.get("lugar_incoterm_en") if idioma == "English" and exp.get("lugar_incoterm_en") else exp.get("lugar_incoterm")
+    termino = exp.get("incoterm") or "FOB"
+    return f"{termino} ({lugar.strip()})" if lugar and lugar.strip() else termino
+
 
 def _resumen(exp, liq=None, idioma="Español"):
     if idioma == "English":
-        lineas = [f"Shipment: {exp['nombre']}", f"Goods: {exp['descripcion']}",
-                  f"Costa Rica tariff code: {exp['inciso']}", f"Origin: {exp['origen']}",
-                  f"Port of entry: {exp['puerto']} ({ {'Marítimo': 'sea freight', 'Aéreo': 'air freight', 'Terrestre': 'land freight'}.get(exp.get('transporte', ''), exp.get('transporte', ''))}) · Incoterm {exp.get('incoterm', '')}",
-                  f"FOB value US${exp.get('fob') or 0:,.2f}"]
+        mercancia = exp.get("descripcion_en") or exp["descripcion"]
+        lineas = [f"Goods: {mercancia}",
+                  f"Costa Rica tariff code: {exp['inciso']}",
+                  f"Country of origin: {PAIS_EN.get(exp['origen'], exp['origen'])}",
+                  f"Destination: {PUERTO_EN.get(exp['puerto'], exp['puerto'])}, by "
+                  f"{TRANSPORTE_EN.get(exp.get('transporte', ''), exp.get('transporte', ''))}",
+                  f"Incoterms 2020: {incoterm(exp, 'English')}",
+                  f"Goods value: US${exp.get('fob') or 0:,.2f}"]
         return lineas
     lineas = [f"Expediente: {exp['nombre']}",
               f"Mercancía: {exp['descripcion']}",
               f"Inciso arancelario: {exp['inciso']}",
               f"Origen: {exp['origen']} · Tratado: {exp.get('tratado') or 'sin tratado'}",
-              f"Ingreso: {exp.get('transporte', '')} por {exp['puerto']} · Incoterm {exp.get('incoterm', '')}",
-              f"Valor FOB {_usd(exp.get('fob') or 0)} · flete {_usd(exp.get('flete') or 0)} · "
+              f"Ingreso: {exp.get('transporte', '')} por {exp['puerto']}",
+              f"Incoterm: {incoterm(exp)}",
+              f"Precio de la mercancía {_usd(exp.get('fob') or 0)} · flete {_usd(exp.get('flete') or 0)} · "
               f"seguro {_usd(exp.get('seguro') or 0)}"]
     if liq and liq.get("tc"):
         ob = f"{liq['obligacion']:,.2f}".replace(",", " ").replace(".", ",")
@@ -204,17 +246,23 @@ def plantilla(exp, rol, liq=None, idioma="Español", remitente=""):
     docs = estado_docs(exp)
     firma = remitente.strip() or ("[Su nombre]" if idioma == "Español" else "[Your name]")
     if idioma == "English":
-        asunto = f"Documents required · shipment {exp['nombre']} to Costa Rica"
+        ref = exp.get("nombre_en") or exp.get("descripcion_en") or exp["nombre"]
+        mercancia = exp.get("descripcion_en") or exp["descripcion"]
+        asunto = f"Documents required · {ref} shipment to Costa Rica"
         cuerpo = [f"Dear {nombre or 'Sir or Madam'},", "",
-                  f"For the import into Costa Rica of {exp['descripcion']}, we kindly ask you to send us the "
-                  "following documents:", ""]
-        cuerpo += [f"- {EN.get(n, n)} (status: {EN_ESTADO[e]})" for n, e in pend] or ["- No documents pending."]
+                  f"For our shipment of {ref} to Costa Rica, we kindly ask you to send us the following documents:", ""]
+        transp_en = {"Marítimo": "Bill of lading (B/L)", "Aéreo": "Air waybill (AWB)",
+                     "Terrestre": "Road consignment note (CMR)"}.get(exp.get("transporte", ""))
+
+        def nombre_en(n):
+            return transp_en if n == "Documento de transporte" and transp_en else EN.get(n, n)
+        cuerpo += [f"- {nombre_en(n)} (status: {EN_ESTADO[e]})" for n, e in pend] or ["- No documents pending."]
         if any("origen" in n.lower() for n, _ in pend) and exp.get("tratado"):
-            cuerpo += ["", f"The certificate of origin is needed to apply the preferential treatment of the "
-                       f"{exp['tratado']}."]
-        cuerpo += ["", "Shipment details:"] + _resumen(exp, idioma="English")
-        cuerpo += ["", "Please send the documents in PDF to this e-mail address. Thank you in advance.", "",
-                   "Best regards,", firma]
+            cuerpo += ["", "The certificate of origin is required to claim preferential tariff treatment under the "
+                       f"{TRATADO_EN.get(exp['tratado'], exp['tratado'])}."]
+        cuerpo += ["", "Shipment details:"] + [f"- {x}" for x in _resumen(exp, idioma="English")]
+        cuerpo += ["", "Please send the documents in PDF format to this e-mail address. Thank you in advance.", "",
+                   "Kind regards,", firma]
         return asunto, "\n".join(cuerpo)
 
     saludo = f"Estimado(a) {nombre}:" if nombre else "Buen día:"
@@ -311,7 +359,7 @@ def paquete_agente(exp, liq):
              ("Tratado", exp.get("tratado") or "Sin tratado comercial"),
              ("Trato preferencial solicitado", "Sí" if exp.get("usa_pref") else "No"),
              ("Aduana de ingreso", exp["puerto"]), ("Transporte", exp.get("transporte", "")),
-             ("Incoterm", exp.get("incoterm", "")), ("Valor FOB (US$)", exp.get("fob")),
+             ("Incoterm", incoterm(exp)), ("Precio de la mercancía (US$)", exp.get("fob")),
              ("Flete (US$)", exp.get("flete")), ("Seguro (US$)", exp.get("seguro")),
              ("Valor aduanero (US$)", liq.get("va_usd")), ("Tipo de cambio (¢ por US$)", liq.get("tc")),
              ("Fecha del tipo de cambio", (exp.get("tc_fuente") or {}).get("fecha")),
