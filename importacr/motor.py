@@ -92,10 +92,12 @@ def calcular(exp, preferencial=None, tipo_cambio=None):
     caldera = 0.0
     if exp["puerto"] == "Caldera" and exp["kilos"]:
         ton = exp["kilos"] / 1000
-        caldera = (r2(ton * 0.40 * tc) + r2(ton * 0.20 * tc) + r2(ton * 1) + r2(ton * 2))
+        # El cobro de ¢2 por tonelada de la Ley 4429 se eliminó: la Ley 10586 (art. 2, vigente desde el 3/12/2024)
+        # la derogó y la DGA lo quitó del TICA con la resolución MH-DGA-RES-0338-2025 (rige desde el 19/03/2025).
+        caldera = (r2(ton * 0.40 * tc) + r2(ton * 0.20 * tc) + r2(ton * 1))
         caldera = r2(caldera)
-        lineas.append(("caldera", "Gravamen portuario de Caldera (Leyes 8461, 6975 y 4429)",
-                       f"{ton:.3f} t × (US$0,40 + US$0,20) × TC + ¢3,00 × t", caldera))
+        lineas.append(("caldera", "Gravamen portuario de Caldera (Leyes 5582/8461 y 6975; Ley 4429 derogada por Ley 10586)",
+                       f"{ton:.3f} t × (US$0,40 + US$0,20) × TC + ¢1,00 × t", caldera))
 
     otros = exp.get("otros_cargos", 0) or 0
     if otros:

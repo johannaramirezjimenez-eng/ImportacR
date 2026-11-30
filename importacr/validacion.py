@@ -7,6 +7,7 @@ y los tramos del impuesto específico sobre bebidas alcohólicas (Ley 7972).
 Ejecutar con:  python validacion.py
 """
 import bccr
+import casos
 from catalogo import tramo_alcohol
 from motor import calcular, desgravacion_cafta
 
@@ -37,6 +38,11 @@ pruebas = [
     ("Específico: licor 15,5 % vol.", tramo_alcohol(15.5)[0], 4.37),
     ("Específico: licor 30 % vol. (límite del segundo tramo)", tramo_alcohol(30)[0], 4.37),
     ("Específico: whisky 40 % vol.", tramo_alcohol(40)[0], 5.13),
+    # Gravamen de Caldera sin la Ley 4429 (derogada por la Ley 10586; MH-DGA-RES-0338-2025):
+    # 1,3 t × (US$0,40 + US$0,20) × ¢447,41 + ¢1,00 × 1,3 t = 232,65 + 116,33 + 1,30.
+    ("Caldera: whisky de 1 300 kg con TC ¢447,41",
+     dict((k, v) for k, *_, v in calcular({**casos.demostraciones()[0], "puerto": "Caldera", "kilos": 1300.0,
+                                            "tc": 447.41})["lineas"])["caldera"], 350.28),
     # Lectura de una respuesta de la API SDDE del BCCR (sin conexión): toma el valor y omite los vacíos.
     ("BCCR: lectura de la respuesta del indicador 318",
      max(bccr.interpretar({"estado": True, "datos": [{"series": [
