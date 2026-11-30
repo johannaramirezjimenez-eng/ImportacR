@@ -11,6 +11,7 @@ import streamlit as st
 import arancel
 import bccr
 import intercambio
+import repositorio
 from casos import demostraciones, documentos_de, nuevo
 from catalogo import (APERTURAS, ESPECIFICO_ALCOHOL, tarifa_alcohol_desactualizada, tipo_sugerido, tramo_alcohol, ETAPAS, FUENTES, NORMATIVA, PAISES, PUERTOS, RIESGOS,
                       TICA_URL, TIPOS)
@@ -104,6 +105,27 @@ def selector_apertura(codigo10, clave, actual=None):
     st.caption(f"Inciso nacional: {arancel.formato_codigo(base + dig)}. La línea no está en el catálogo del INEC. "
                f"{aviso_tica}")
     return arancel.formato_codigo(base + dig)
+
+
+def reiniciar_tablas_docs(exp):
+    """Las tablas de documentos guardan las ediciones; se reinician cuando la app cambia un estado por su cuenta."""
+    for prefijo in ("p", "d", "x"):
+        st.session_state.pop(f"{exp['id']}.docs.{prefijo}", None)
+
+
+def cambiar_identificacion(exp, archivo_id, nombres_a_clave):
+    elegido = st.session_state.get(f"{exp['id']}.arch.{archivo_id}")
+    a = next((x for x in exp.get("archivos", []) if x["id"] == archivo_id), None)
+    if a is None:
+        return
+    a["clave"], a["auto"] = nombres_a_clave.get(elegido), False
+    a["motivo"] = "Asignado manualmente."
+    if repositorio.marcar_recibido(intercambio.estado_docs(exp), a["clave"]):
+        reiniciar_tablas_docs(exp)
+
+
+def quitar_archivo(exp, archivo_id):
+    exp["archivos"] = [x for x in exp.get("archivos", []) if x["id"] != archivo_id]
 
 
 def dolares(x):
@@ -770,6 +792,34 @@ with t_perm:
     items = intercambio.documentos(exp)
     docs = intercambio.estado_docs(exp)
     encabezado = st.container()
+
+    st.markdown("##### Repositorio de documentos")
+    st.caption("Suba los documentos que vaya recibiendo. ImportaCR los identifica por el nombre del archivo y, si son "
+               "PDF con texto, por su contenido en español o en inglés; el documento pasa a 🔵 Recibido. Validarlo "
+               "sigue siendo una revisión suya.")
+    n_subida = st.session_state.get(f"{exp['id']}.n_subida", 0)
+    subidos = st.file_uploader("Subir documentos", accept_multiple_files=True, key=f"{exp['id']}.subir.{n_subida}",
+                               type=["pdf", "jpg", "jpeg", "png", "docx", "xlsx", "txt"],
+                               label_visibility="collapsed")
+    if subidos:
+        resumen = []
+        for f in subidos:
+            entrada = repositorio.registrar(exp, items, f.name, f.getvalue())
+            if entrada is None:
+                resumen.append(("info", f"{f.name}: ya estaba en el repositorio."))
+                continue
+            if entrada["clave"]:
+                nombre_doc = dict((k, n) for k, n, _ in items)[entrada["clave"]]
+                cambio = repositorio.marcar_recibido(docs, entrada["clave"])
+                resumen.append(("ok", f"{f.name} → {nombre_doc}" + (" · ahora 🔵 Recibido" if cambio else "")))
+            else:
+                resumen.append(("alerta", f"{f.name}: sin identificar. {entrada['motivo']}"))
+        reiniciar_tablas_docs(exp)
+        st.session_state[f"{exp['id']}.resumen_subida"] = resumen
+        st.session_state[f"{exp['id']}.n_subida"] = n_subida + 1   # vacía el cargador
+        st.rerun()
+    for nivel_r, texto_r in st.session_state.pop(f"{exp['id']}.resumen_subida", []):
+        {"ok": st.success, "alerta": st.warning, "info": st.info}[nivel_r](texto_r)
     st.caption("Cada documento tiene una parte responsable y un estado. Se cuenta como completo cuando está "
                "validado. Los contactos de cada parte se registran en la pestaña Intercambio.")
     secciones = (("p", "Requisitos no arancelarios"), ("d", "Documentos del despacho"), ("x", "Documentos recomendados"))
@@ -799,6 +849,38 @@ with t_perm:
         if pend:
             st.markdown("**Pendientes por parte:** " + " · ".join(
                 f"{rol}: {len(v)}" for rol, v in sorted(pend.items())))
+    archivos = exp.get("archivos", [])
+    if archivos:
+        st.markdown(f"##### Archivos del expediente · {len(archivos)}")
+        opciones_doc = ["Sin identificar"] + [n for _, n, _ in items]
+        nombres_a_clave = {n: k for k, n, _ in items}
+        clave_a_nombre = {k: n for k, n, _ in items}
+        for a in archivos:
+            c1, c2, c3, c4 = st.columns([2.2, 2.4, 0.9, 0.8], vertical_alignment="center")
+            with c1:
+                st.markdown(f"**{a['nombre']}**  \n<small>{repositorio.tamano(a['tamano'])} · {a['fecha']}</small>",
+                            unsafe_allow_html=True)
+            with c2:
+                actual = clave_a_nombre.get(a.get("clave"), "Sin identificar")
+                st.selectbox("Documento", opciones_doc, index=opciones_doc.index(actual),
+                             key=f"{exp['id']}.arch.{a['id']}", label_visibility="collapsed",
+                             on_change=cambiar_identificacion, args=(exp, a["id"], nombres_a_clave))
+                estado_a = docs[a["clave"]]["estado"] if a.get("clave") in docs else None
+                st.caption(("Identificado automáticamente: " if a.get("auto") else "") + a.get("motivo", "") +
+                           (f" Estado: {intercambio.etiqueta(estado_a)}." if estado_a else ""))
+            with c3:
+                if a.get("datos"):
+                    st.download_button("Descargar", a["datos"], file_name=a["nombre"], key=f"{exp['id']}.dl.{a['id']}",
+                                       use_container_width=True)
+                else:
+                    st.caption("Archivo no incluido")
+            with c4:
+                st.button("Quitar", key=f"{exp['id']}.rm.{a['id']}", on_click=quitar_archivo, args=(exp, a["id"]),
+                          use_container_width=True)
+        st.caption("Si un archivo quedó mal identificado o sin identificar, elija el documento correcto en la lista. "
+                   "Quitar un archivo no cambia el estado del documento. Los archivos se conservan mientras la "
+                   "aplicación esté abierta; descárguelos o compártalos desde la pestaña Intercambio.")
+
     st.caption("Las notas técnicas asociadas a cada inciso se consultan en el arancel integrado del TICA y se tramitan "
                "ante la institución rectora, en la mayoría de los casos por medio de la VUCE.")
 
@@ -962,6 +1044,12 @@ with t_colab:
                            use_container_width=True)
         st.caption("Otra persona lo abre en ImportaCR desde la barra lateral («Abrir expediente recibido») y sigue "
                    "trabajando con los mismos datos.")
+    if exp.get("archivos"):
+        st.download_button(f"Descargar los documentos del repositorio (.zip · {len(exp['archivos'])} archivos)",
+                           repositorio.zip_documentos(exp, intercambio.documentos(exp)),
+                           file_name=f"ImportaCR_{nombre_archivo}_documentos.zip", mime="application/zip",
+                           use_container_width=True)
+        st.caption("Los archivos van ordenados en carpetas por documento.")
     correo_agente = intercambio.mailto(exp, "Agente aduanero", liq, remitente=remitente)
     if correo_agente:
         st.link_button(f"Escribir al agente aduanero ({correo_agente[0]})", correo_agente[1], type="primary")

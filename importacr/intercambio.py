@@ -274,8 +274,8 @@ def plantilla(exp, rol, liq=None, idioma="Español", remitente=""):
         cuerpo += [f"- {COLOR[docs[c]['estado']]} {n}: {docs[c]['estado'].lower()} (responsable: {docs[c]['resp']})"
                    for c, n, _ in documentos(exp)]
         cuerpo += ["", "Adjunto el paquete de ImportaCR (Excel) con los datos, la liquidación estimada y el estado de "
-                   "los documentos, y el expediente (.json), que puede abrir en ImportaCR. Los documentos recibidos "
-                   "van adjuntos en PDF.", "",
+                   "los documentos, el expediente (.json), que puede abrir en ImportaCR, y los documentos recibidos "
+                   "(.zip, ordenados por documento).", "",
                    "Quedo atento(a) a la confirmación de las tarifas del inciso, la liquidación del DUA y el canal "
                    "de aforo asignado.", "", "Saludos cordiales,", firma]
     else:
@@ -312,8 +312,10 @@ def _serializable(o):
 
 
 def exportar(exp):
-    datos = {"formato": FORMATO, "version": VERSION, "exportado": date.today().isoformat(),
-             "expediente": copy.deepcopy(exp)}
+    copia = copy.deepcopy(exp)
+    # Los archivos del repositorio viajan aparte (.zip); en el expediente queda solo la lista.
+    copia["archivos"] = [{k: v for k, v in a.items() if k != "datos"} for a in exp.get("archivos", [])]
+    datos = {"formato": FORMATO, "version": VERSION, "exportado": date.today().isoformat(), "expediente": copia}
     return json.dumps(datos, ensure_ascii=False, indent=1, default=_serializable).encode("utf-8")
 
 
@@ -374,8 +376,10 @@ def paquete_agente(exp, liq):
             [("Obligación tributaria estimada", "", liq.get("obligacion"))],
             columns=["Concepto", "Base de cálculo", "Monto (¢)"]),
         "Documentos": pd.DataFrame(
-            [(n, d, estado_docs(exp)[c]["resp"], estado_docs(exp)[c]["estado"]) for c, n, d in documentos(exp)],
-            columns=["Documento", "Detalle", "Responsable", "Estado"]),
+            [(n, d, estado_docs(exp)[c]["resp"], estado_docs(exp)[c]["estado"],
+              ", ".join(a["nombre"] for a in exp.get("archivos", []) if a.get("clave") == c))
+             for c, n, d in documentos(exp)],
+            columns=["Documento", "Detalle", "Responsable", "Estado", "Archivos recibidos"]),
         "Partes": pd.DataFrame(partes(exp)),
     }
     salida = io.BytesIO()
