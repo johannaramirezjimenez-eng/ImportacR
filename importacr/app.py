@@ -118,14 +118,29 @@ def cambiar_identificacion(exp, archivo_id, nombres_a_clave):
     a = next((x for x in exp.get("archivos", []) if x["id"] == archivo_id), None)
     if a is None:
         return
+    anterior = a["clave"]
     a["clave"], a["auto"] = nombres_a_clave.get(elegido), False
     a["motivo"] = "Asignado manualmente."
-    if repositorio.marcar_recibido(intercambio.estado_docs(exp), a["clave"]):
+    docs = intercambio.estado_docs(exp)
+    cambio = repositorio.marcar_recibido(docs, a["clave"], exp)
+    if anterior != a["clave"] and repositorio.liberar(exp, docs, anterior):
+        cambio = True
+    if cambio:
         reiniciar_tablas_docs(exp)
 
 
 def quitar_archivo(exp, archivo_id):
+    a = next((x for x in exp.get("archivos", []) if x["id"] == archivo_id), None)
     exp["archivos"] = [x for x in exp.get("archivos", []) if x["id"] != archivo_id]
+    if a and a.get("clave"):
+        docs = intercambio.estado_docs(exp)
+        nuevo = repositorio.liberar(exp, docs, a["clave"])
+        if nuevo:
+            reiniciar_tablas_docs(exp)
+            nombre = dict((k, n) for k, n, _ in intercambio.documentos(exp)).get(a["clave"], a["clave"])
+            st.session_state[f"{exp['id']}.resumen_subida"] = [
+                ("info", f"Se quitó {a['nombre']}. «{nombre}» ya no tiene archivos y volvió a "
+                         f"{intercambio.etiqueta(nuevo)}.")]
 
 
 def dolares(x):
@@ -794,29 +809,38 @@ with t_perm:
     encabezado = st.container()
 
     st.markdown("##### Repositorio de documentos")
-    st.caption("Suba los documentos que vaya recibiendo. ImportaCR los identifica por el nombre del archivo y, si son "
-               "PDF con texto, por su contenido en español o en inglés; el documento pasa a 🔵 Recibido. Validarlo "
-               "sigue siendo una revisión suya.")
+    st.caption("Suba los documentos que vaya recibiendo y elija qué documento es, o deje que ImportaCR lo identifique "
+               "por el nombre del archivo y, si es un PDF con texto, por su contenido en español o en inglés. El "
+               "documento pasa a 🔵 Recibido; validarlo sigue siendo una revisión suya.")
+    AUTO = "Identificar automáticamente"
+    nombres_docs = [n for _, n, _ in items]
+    tipo_subida = st.selectbox("¿Qué documento va a subir?", [AUTO] + nombres_docs, key=f"{exp['id']}.tipo_subida",
+                               help="Elija el documento si el archivo no tiene un nombre claro o es un escaneo o una "
+                                    "foto. Con «Identificar automáticamente», ImportaCR lo reconoce por el nombre y "
+                                    "el contenido.")
+    clave_elegida = None if tipo_subida == AUTO else dict((n, k) for k, n, _ in items)[tipo_subida]
     n_subida = st.session_state.get(f"{exp['id']}.n_subida", 0)
-    subidos = st.file_uploader("Subir documentos", accept_multiple_files=True, key=f"{exp['id']}.subir.{n_subida}",
-                               type=["pdf", "jpg", "jpeg", "png", "docx", "xlsx", "txt"],
-                               label_visibility="collapsed")
+    subidos = st.file_uploader(f"Archivos · {tipo_subida.lower() if clave_elegida is None else tipo_subida}",
+                               accept_multiple_files=True, key=f"{exp['id']}.subir.{n_subida}",
+                               type=["pdf", "jpg", "jpeg", "png", "docx", "xlsx", "txt"])
     if subidos:
         resumen = []
         for f in subidos:
-            entrada = repositorio.registrar(exp, items, f.name, f.getvalue())
+            entrada = repositorio.registrar(exp, items, f.name, f.getvalue(), clave_elegida)
             if entrada is None:
                 resumen.append(("info", f"{f.name}: ya estaba en el repositorio."))
                 continue
             if entrada["clave"]:
                 nombre_doc = dict((k, n) for k, n, _ in items)[entrada["clave"]]
-                cambio = repositorio.marcar_recibido(docs, entrada["clave"])
+                cambio = repositorio.marcar_recibido(docs, entrada["clave"], exp)
                 resumen.append(("ok", f"{f.name} → {nombre_doc}" + (" · ahora 🔵 Recibido" if cambio else "")))
             else:
-                resumen.append(("alerta", f"{f.name}: sin identificar. {entrada['motivo']}"))
+                resumen.append(("alerta", f"{f.name}: sin identificar. {entrada['motivo']} Elíjalo en la lista "
+                                          "de archivos, más abajo."))
         reiniciar_tablas_docs(exp)
         st.session_state[f"{exp['id']}.resumen_subida"] = resumen
         st.session_state[f"{exp['id']}.n_subida"] = n_subida + 1   # vacía el cargador
+        st.session_state.pop(f"{exp['id']}.tipo_subida", None)       # vuelve a «Identificar automáticamente»
         st.rerun()
     for nivel_r, texto_r in st.session_state.pop(f"{exp['id']}.resumen_subida", []):
         {"ok": st.success, "alerta": st.warning, "info": st.info}[nivel_r](texto_r)
@@ -878,7 +902,8 @@ with t_perm:
                 st.button("Quitar", key=f"{exp['id']}.rm.{a['id']}", on_click=quitar_archivo, args=(exp, a["id"]),
                           use_container_width=True)
         st.caption("Si un archivo quedó mal identificado o sin identificar, elija el documento correcto en la lista. "
-                   "Quitar un archivo no cambia el estado del documento. Los archivos se conservan mientras la "
+                   "Si quita el último archivo de un documento que estaba en Recibido, vuelve a su estado anterior "
+                   "(un documento Validado no cambia). Los archivos se conservan mientras la "
                    "aplicación esté abierta; descárguelos o compártalos desde la pestaña Intercambio.")
 
     st.caption("Las notas técnicas asociadas a cada inciso se consultan en el arancel integrado del TICA y se tramitan "

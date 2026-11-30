@@ -104,25 +104,55 @@ def identificar(documentos, nombre, texto):
     return mejor[1], ", ".join(mejor[3][:3])
 
 
-def registrar(exp, documentos, nombre, datos):
-    """Guarda el archivo en el expediente e intenta identificarlo. Devuelve la entrada o None si ya estaba."""
+def registrar(exp, documentos, nombre, datos, clave_elegida=None):
+    """
+    Guarda el archivo en el expediente. Si quien lo sube eligió el documento (clave_elegida), se usa esa
+    elección; si no, se intenta identificar. Devuelve la entrada o None si el archivo ya estaba.
+    """
     archivos = exp.setdefault("archivos", [])
     if any(a["nombre"] == nombre and a["tamano"] == len(datos) for a in archivos):
         return None
-    clave, motivo = identificar(documentos, nombre, leer_texto(nombre, datos))
+    if clave_elegida:
+        clave, motivo, auto = clave_elegida, "Elegido al subir.", False
+    else:
+        clave, motivo = identificar(documentos, nombre, leer_texto(nombre, datos))
+        auto = clave is not None
     entrada = {"id": uuid.uuid4().hex[:8], "nombre": nombre, "tamano": len(datos),
-               "fecha": datetime.now().strftime("%d/%m/%Y %H:%M"), "clave": clave, "auto": clave is not None,
+               "fecha": datetime.now().strftime("%d/%m/%Y %H:%M"), "clave": clave, "auto": auto,
                "motivo": motivo, "datos": datos}
     archivos.append(entrada)
     return entrada
 
 
-def marcar_recibido(docs, clave):
-    """Pasa el documento a Recibido si estaba pendiente o solicitado. Devuelve True si cambió."""
+def marcar_recibido(docs, clave, exp=None):
+    """
+    Pasa el documento a Recibido si estaba pendiente o solicitado. Devuelve True si cambió.
+    Con exp, guarda el estado anterior para devolverlo si después se quitan todos sus archivos.
+    """
     if clave and clave in docs and docs[clave]["estado"] in ("Pendiente", "Solicitado"):
+        if exp is not None:
+            exp.setdefault("estado_previo", {})[clave] = docs[clave]["estado"]
         docs[clave]["estado"] = "Recibido"
         return True
     return False
+
+
+def liberar(exp, docs, clave):
+    """
+    Si al documento ya no le queda ningún archivo y está en Recibido, vuelve a su estado anterior
+    (Pendiente o Solicitado). Un documento Validado no cambia: esa revisión la hizo una persona.
+    Devuelve el nuevo estado si cambió, o None.
+    """
+    previos = exp.setdefault("estado_previo", {})
+    if not clave or clave not in docs:
+        return None
+    if any(a.get("clave") == clave for a in exp.get("archivos", [])):
+        return None
+    if docs[clave]["estado"] != "Recibido":
+        previos.pop(clave, None)
+        return None
+    docs[clave]["estado"] = previos.pop(clave, "Pendiente")
+    return docs[clave]["estado"]
 
 
 def zip_documentos(exp, documentos):
