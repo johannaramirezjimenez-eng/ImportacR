@@ -152,6 +152,72 @@ def activo():
     return next(e for e in exps if e["id"] == st.session_state.activo)
 
 
+def formato_num(x, dec=2):
+    """Número con el formato de Costa Rica: 180 000,00."""
+    return f"{x:,.{dec}f}".replace(",", " ").replace(".", ",")
+
+
+def leer_num(texto):
+    """
+    Interpreta lo que escribe la persona: 180000, 180 000, 180.000, 180,000.50, 180 000,50, ₡180 000 o US$2,750.
+    Con un solo separador seguido de 1 o 2 cifras, ese separador es el decimal (447,41 o 447.41); con 3 cifras
+    es de miles (1.300 = 1300). Devuelve None si no es un número.
+    """
+    t = (texto or "").strip()
+    for quitar in ("US$", "₡", "¢", "$", " ", "\u00a0", "\u202f", "'"):
+        t = t.replace(quitar, "")
+    if not t:
+        return None
+    if "," in t and "." in t:
+        decimal = "," if t.rfind(",") > t.rfind(".") else "."
+        miles = "." if decimal == "," else ","
+        t = t.replace(miles, "").replace(decimal, ".")
+    else:
+        for sep in (",", "."):
+            if sep in t:
+                partes = t.split(sep)
+                if len(partes) == 2 and 1 <= len(partes[1]) <= 2:
+                    t = t.replace(sep, ".")
+                else:
+                    t = t.replace(sep, "")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _normalizar_num(key, dec, minimo):
+    """Al salir del campo: vuelve a escribir el número con separador de miles o, si no es válido, restaura el anterior."""
+    valor = leer_num(st.session_state.get(key))
+    if valor is None or valor < minimo:
+        st.session_state[key + "#err"] = st.session_state.get(key, "")
+        st.session_state[key] = formato_num(st.session_state[key + "#ok"], dec)
+    else:
+        valor = round(valor, dec)
+        st.session_state[key + "#ok"] = valor
+        st.session_state[key] = formato_num(valor, dec)
+
+
+def entrada_num(etiqueta, key, valor, dec=2, minimo=0.0, help=None):
+    """Campo de texto para montos y cantidades que muestra el separador de miles (180 000,00)."""
+    if key not in st.session_state or key + "#ok" not in st.session_state:
+        st.session_state[key + "#ok"] = float(valor)
+        st.session_state[key] = formato_num(float(valor), dec)
+    st.text_input(etiqueta, key=key, on_change=_normalizar_num, args=(key, dec, minimo), help=help)
+    malo = st.session_state.pop(key + "#err", None)
+    if malo is not None:
+        st.caption(f":red[«{malo}» no es una cantidad válida" + (f" (mínimo {formato_num(minimo, dec)})" if minimo else "")
+                   + "; se mantuvo el valor anterior.]")
+    return st.session_state[key + "#ok"]
+
+
+def campo_monto(exp, clave, etiqueta, ruta=None, dec=2, minimo=0.0, help=None):
+    """Monto o cantidad ligada al expediente, con separador de miles."""
+    destino = exp if ruta is None else exp[ruta]
+    destino[clave] = entrada_num(etiqueta, f"{exp['id']}.{ruta or ''}.{clave}#t", destino[clave], dec, minimo, help)
+    return destino[clave]
+
+
 def campo(exp, clave, etiqueta, ruta=None, **kw):
     """Campo numérico ligado al expediente."""
     destino = exp if ruta is None else exp[ruta]
@@ -204,7 +270,8 @@ def aplicar_tc_bccr(exp, fecha=None):
     st.session_state.pop("bccr_error", None)
     exp["tc"] = valor
     exp["tc_fuente"] = {"fecha": fecha_dato, "valor": valor, "consulta": fecha}
-    st.session_state[f"{exp['id']}..tc"] = float(valor)
+    st.session_state[f"{exp['id']}..tc#t#ok"] = float(valor)
+    st.session_state[f"{exp['id']}..tc#t"] = formato_num(float(valor))
     return True
 
 
@@ -293,7 +360,8 @@ def dialogo_nuevo(inciso_inicial=""):
                         help="Se sugiere según el capítulo del inciso; determina los permisos del expediente.")
     origen = c1.selectbox("País de origen", list(PAISES), key="nuevo_origen")
     puerto = c2.selectbox("Aduana de ingreso", list(PUERTOS), key="nuevo_puerto")
-    unidades = c1.number_input("Unidades a importar", min_value=1, value=1, key="nuevo_unidades")
+    with c1:
+        unidades = int(entrada_num("Unidades a importar", "nuevo_unidades#t", 1, dec=0, minimo=1))
 
     tratado = PAISES.get(origen)
     st.caption(f"Tratado aplicable: {tratado}." if tratado else
@@ -414,7 +482,7 @@ with t_liq:
         exp["lugar_incoterm"] = c2.text_input("Lugar convenido", value=exp.get("lugar_incoterm", ""),
                                               key=f"{exp['id']}.lugar_incoterm",
                                               placeholder="Ej.: almacén del consolidador, Greenock")
-        campo(exp, "fob", f"Precio de la mercancía · {exp['incoterm']} (US$)", min_value=0.0, step=100.0,
+        campo_monto(exp, "fob", f"Precio de la mercancía · {exp['incoterm']} (US$)",
               help="Precio pactado según el Incoterm. El valor aduanero suma el flete y el seguro hasta la aduana de "
                    "ingreso cuando el Incoterm no los incluye.")
         if exp["incoterm"] in ("FAS", "FOB", "CFR", "CIF") and exp.get("transporte") != "Marítimo":
@@ -428,11 +496,11 @@ with t_liq:
         elif exp["incoterm"] in ("DAP", "DPU", "DDP"):
             st.caption("Con este Incoterm el precio incluye costos posteriores a la llegada, que no forman parte del "
                        "valor aduanero: descuéntelos del precio.")
-        campo(exp, "flete", "Flete internacional (US$)", min_value=0.0, step=50.0)
-        campo(exp, "seguro", "Seguro (US$)", min_value=0.0, step=10.0)
+        campo_monto(exp, "flete", "Flete internacional (US$)")
+        campo_monto(exp, "seguro", "Seguro (US$)")
         c1, c2 = st.columns([1.4, 1])
         with c1:
-            campo(exp, "tc", "Tipo de cambio de venta (¢ por US$)", min_value=0.0, step=0.01,
+            campo_monto(exp, "tc", "Tipo de cambio de venta (¢ por US$)",
                   help="Tipo de cambio de referencia de venta del BCCR a la fecha de aceptación del DUA.")
         with c2:
             st.date_input("Fecha del tipo de cambio", value=date.today(), max_value=date.today(),
@@ -502,10 +570,10 @@ with t_liq:
             st.subheader("Impuesto específico")
             c1, c2 = st.columns(2)
             with c1:
-                campo(exp, "cajas", "Cajas", ruta="alcohol", min_value=0.0, step=1.0)
-                campo(exp, "ml", "Mililitros por unidad", ruta="alcohol", min_value=0.0, step=50.0)
+                campo_monto(exp, "cajas", "Cajas", ruta="alcohol", dec=0)
+                campo_monto(exp, "ml", "Mililitros por unidad", ruta="alcohol", dec=0)
             with c2:
-                campo(exp, "por_caja", "Unidades por caja", ruta="alcohol", min_value=0.0, step=1.0)
+                campo_monto(exp, "por_caja", "Unidades por caja", ruta="alcohol", dec=0)
                 campo(exp, "grado", "Grado alcohólico (% vol.)", ruta="alcohol", min_value=0.0, step=1.0)
             alc = exp["alcohol"]
             alc.setdefault("auto", False)
@@ -539,8 +607,8 @@ with t_liq:
                                      key=f"{exp['id']}.puerto")
         exp["transporte"] = PUERTOS[exp["puerto"]][0]
         with c2:
-            campo(exp, "kilos", "Peso bruto (kg)", min_value=0.0, step=10.0)
-        campo(exp, "otros_cargos", "Otros cargos de la declaración (¢)", min_value=0.0, step=100.0)
+            campo_monto(exp, "kilos", "Peso bruto (kg)")
+        campo_monto(exp, "otros_cargos", "Otros cargos de la declaración (¢)")
 
     liq = calcular(exp)
     with der:
@@ -946,10 +1014,10 @@ with t_costos:
     st.subheader("Costo puesto en bodega y rentabilidad")
     c1, c2 = st.columns([1, 1.2], gap="large")
     with c1:
-        campo(exp, "honorarios", "Honorarios del agente aduanero (¢)", min_value=0.0, step=5000.0)
-        campo(exp, "almacenaje", "Almacenaje (¢)", min_value=0.0, step=5000.0)
-        campo(exp, "transporte_local", "Transporte local (¢)", min_value=0.0, step=5000.0)
-        exp["unidades"] = st.number_input("Unidades", min_value=1, value=int(exp["unidades"]), key=f"{exp['id']}.unid")
+        campo_monto(exp, "honorarios", "Honorarios del agente aduanero (¢)")
+        campo_monto(exp, "almacenaje", "Almacenaje (¢)")
+        campo_monto(exp, "transporte_local", "Transporte local (¢)")
+        exp["unidades"] = int(entrada_num("Unidades", f"{exp['id']}.unid#t", exp["unidades"], dec=0, minimo=1))
         campo(exp, "margen", "Margen de ganancia (%)", min_value=0.0, step=5.0)
         exp["credito_iva"] = st.toggle("El importador recupera el IVA como crédito fiscal", value=exp["credito_iva"],
                                        key=f"{exp['id']}.cred")
